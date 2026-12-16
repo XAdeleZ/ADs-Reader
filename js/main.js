@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=20';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=20';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=20';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=20';
-import { normalizeLang, hash, langName } from './text.js?v=20';
-import { Player } from './player.js?v=20';
-import * as covers from './covers.js?v=20';
-import * as sync from './sync.js?v=20';
-import { ReaderView } from './reader.js?v=20';
+import * as db from './db.js?v=21';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=21';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=21';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=21';
+import { normalizeLang, hash, langName } from './text.js?v=21';
+import { Player } from './player.js?v=21';
+import * as covers from './covers.js?v=21';
+import * as sync from './sync.js?v=21';
+import { ReaderView } from './reader.js?v=21';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -940,9 +940,32 @@ $('sync-disconnect').onclick = () => {
   renderSyncWarning();
 };
 
+// ---------------------------------------------------------------- updates
+
+// A home-screen app can keep serving a stale index.html from its own cache.
+// Ask the server which version is live; if it is newer than this code, load
+// it under a new URL (?v=N), which the stale cache cannot answer.
+const RUNNING_VERSION = Number(new URL(import.meta.url).searchParams.get('v')) || 0;
+let lastUpdateCheck = 0;
+
+async function checkForUpdate() {
+  if (!RUNNING_VERSION || Date.now() - lastUpdateCheck < 60_000) return;
+  lastUpdateCheck = Date.now();
+  try {
+    const res = await fetch(`./index.html?check=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const live = Number((await res.text()).match(/js\/main\.js\?v=(\d+)/)?.[1]) || 0;
+    if (live > RUNNING_VERSION && !player.isPlaying) {
+      location.replace(`./?v=${live}${location.hash}`);
+    }
+  } catch { /* offline: keep running this version */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+
 // ---------------------------------------------------------------- startup
 
 async function start() {
+  checkForUpdate();
   await renderLibrary();
   // Pull from GitHub first (restores progress/settings after the browser cleared data).
   if (sync.isEnabled()) {
