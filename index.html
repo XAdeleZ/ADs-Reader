@@ -6,11 +6,11 @@
   <meta name="color-scheme" content="light dark">
   <title>Listen Reader</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="css/app.css?v=4">
+  <link rel="stylesheet" href="css/app.css?v=7">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=4"></script>
+  <script type="module" src="js/main.js?v=7"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -174,7 +174,13 @@
     </form>
     <div class="sheet-filters">
       <select id="voice-lang"></select>
-      <input id="voice-search" type="search" placeholder="Search" autocapitalize="off">
+      <select id="voice-gender" aria-label="Gender">
+        <option value="">All genders</option>
+        <option value="Female">Female</option>
+        <option value="Male">Male</option>
+        <option value="Neutral">Neutral</option>
+      </select>
+      <input id="voice-search" type="search" placeholder="Search (name, 四川, 粤语…)" autocapitalize="off">
       <label class="check small"><input id="voice-multi" type="checkbox"> Also show multilingual voices from other languages</label>
     </div>
     <ul id="voice-list" class="voice-list sheet-body"></ul>

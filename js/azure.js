@@ -2,7 +2,7 @@
 // Audio is never played by the SDK: we pass a null AudioConfig and take the MP3
 // bytes from the result, then hand them to our single <audio> element.
 
-import { escapeXml } from './text.js';
+import { escapeXml } from './text.js?v=7';
 
 export class TtsError extends Error {
   /** kind: 'auth' | 'quota' | 'network' | 'timeout' | 'bad-request' | 'unknown' */
@@ -50,13 +50,50 @@ export async function fetchVoices(key, region) {
   const list = await res.json();
   return list.map((v) => ({
     name: v.ShortName,
-    display: v.LocalName && v.LocalName !== v.DisplayName ? `${v.DisplayName} (${v.LocalName})` : v.DisplayName,
+    displayName: v.DisplayName,
+    localName: v.LocalName || v.DisplayName,
+    // Native name first, e.g. "晓晓 · Xiaoxiao".
+    display: v.LocalName && v.LocalName !== v.DisplayName ? `${v.LocalName} · ${v.DisplayName}` : v.DisplayName,
     locale: v.Locale,
     localeName: v.LocaleName,
     gender: v.Gender,
     multilingual: /Multilingual/i.test(v.ShortName) || (v.SecondaryLocaleList || []).length > 0,
     secondary: v.SecondaryLocaleList || [],
   })).sort((a, b) => a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+}
+
+/** Language group used by the voice filter: Wu (wuu) and Cantonese (yue) count as Chinese. */
+export function langGroup(locale) {
+  const p = String(locale || '').split('-')[0].toLowerCase();
+  return p === 'wuu' || p === 'yue' ? 'zh' : p;
+}
+
+// Readable names for Chinese locales and dialects (Azure's own names are English only).
+// Insertion order is also the sort order in the voice list.
+const LOCALE_LABELS = {
+  'zh-CN': '普通话 · 中国大陆',
+  'zh-CN-liaoning': '东北官话 · 辽宁话',
+  'zh-CN-shandong': '冀鲁官话 · 山东话',
+  'zh-CN-henan': '中原官话 · 河南话',
+  'zh-CN-shaanxi': '中原官话 · 陕西话',
+  'zh-CN-sichuan': '西南官话 · 四川话',
+  'zh-CN-guangxi': '广西口音普通话',
+  'zh-TW': '台湾华语',
+  'zh-HK': '粤语 · 香港（繁体）',
+  'yue-CN': '粤语 · 广东（简体）',
+  'wuu-CN': '吴语 · 上海话',
+  'ja-JP': '日本語',
+};
+const LOCALE_ORDER = Object.keys(LOCALE_LABELS);
+
+/** Sort rank of a locale: known Chinese variants in a sensible order, others after. */
+export function localeRank(locale) {
+  const i = LOCALE_ORDER.indexOf(locale);
+  return i < 0 ? LOCALE_ORDER.length : i;
+}
+
+export function localeLabel(locale, fallback = '') {
+  return LOCALE_LABELS[locale] || fallback || locale;
 }
 
 // ------------------------------------------------------------------ SSML

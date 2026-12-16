@@ -1,15 +1,16 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js';
-import { fetchVoices, previewVoice, SAMPLE_TEXT } from './azure.js';
-import { normalizeLang, hash } from './text.js';
-import { Player } from './player.js';
-import { ReaderView } from './reader.js';
+import * as db from './db.js?v=7';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=7';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=7';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=7';
+import { normalizeLang, hash } from './text.js?v=7';
+import { Player } from './player.js?v=7';
+import { ReaderView } from './reader.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
+const GENDER_LABELS = { Female: 'Female', Male: 'Male', Neutral: 'Neutral' };
 const PREFERRED_DEFAULTS = {
   zh: ['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoxiaoNeural'],
   ja: ['ja-JP-MasaruMultilingualNeural', 'ja-JP-NanamiNeural'],
@@ -69,7 +70,7 @@ function defaultVoiceFor(primary) {
 function voiceLabel(name) {
   if (!name) return '(none)';
   const v = state.voices?.find((x) => x.name === name);
-  return v ? `${v.display} · ${v.locale}` : name;
+  return v ? `${v.display} · ${localeLabel(v.locale, v.locale)}` : name;
 }
 
 function getParams(book) {
@@ -484,7 +485,7 @@ function openVoicePicker(opts) {
   pickerOpts = opts;
   $('voice-title').textContent = opts.title || 'Choose voice';
   const sel = $('voice-lang');
-  const prims = [...new Set(state.voices.map((v) => v.locale.split('-')[0]))].sort();
+  const prims = [...new Set(state.voices.map((v) => langGroup(v.locale)))].sort();
   sel.replaceChildren(new Option('All languages', ''), ...prims.map((p) => new Option(LANG_LABELS[p] ? `${LANG_LABELS[p]} (${p})` : p, p)));
   sel.value = opts.lang || '';
   $('voice-search').value = '';
@@ -498,21 +499,24 @@ function renderVoiceList() {
   const multi = $('voice-multi').checked;
   const list = $('voice-list');
   list.replaceChildren();
-  const native = (v) => !lang || v.locale.startsWith(lang + '-');
+  const gender = $('voice-gender').value;
+  const native = (v) => !lang || langGroup(v.locale) === lang;
   const shown = state.voices.filter((v) => {
     // By default only voices whose own locale is this language. Multilingual
     // voices from other locales are opt-in (there are a lot of them).
     if (!native(v) && !(multi && v.multilingual)) return false;
-    if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName}`.toLowerCase().includes(q)) return false;
+    if (gender && v.gender !== gender) return false;
+    if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName} ${localeLabel(v.locale)}`.toLowerCase().includes(q)) return false;
     return true;
   }).sort((a, b) => (native(b) - native(a)) || (b.multilingual - a.multilingual)
-    || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+    || (localeRank(a.locale) - localeRank(b.locale)) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
   for (const v of shown.slice(0, 400)) {
     const li = document.createElement('li');
     if (v.name === pickerOpts?.selected) li.classList.add('selected');
     li.innerHTML = '<div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
     li.querySelector('.v-name').textContent = v.display;
-    li.querySelector('.v-sub').textContent = `${v.name} · ${v.gender}${v.multilingual ? ' · Multilingual' : ''}`;
+    li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
+      v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
     const [playBtn, useBtn] = li.querySelectorAll('button');
     playBtn.onclick = () => preview(v, playBtn);
     useBtn.onclick = () => {
@@ -526,6 +530,7 @@ function renderVoiceList() {
 $('voice-lang').onchange = renderVoiceList;
 $('voice-search').oninput = renderVoiceList;
 $('voice-multi').onchange = renderVoiceList;
+$('voice-gender').onchange = renderVoiceList;
 $('voice-dialog').addEventListener('close', () => { previewToken++; previewAudio.pause(); });
 
 async function preview(v, btn) {
@@ -710,6 +715,13 @@ $('import-backup').onchange = async (e) => {
 
 async function start() {
   await renderLibrary();
+  // Voice lists cached by older versions lack native names: refresh quietly.
+  if (hasCredentials() && state.voices?.length && !('localName' in state.voices[0])) {
+    fetchVoices(getAzureKey(), getSettings().region).then((v) => {
+      state.voices = v;
+      localStorage.setItem('lr.voices', JSON.stringify(v));
+    }).catch(() => {});
+  }
   const m = location.hash.match(/book=([^&]+)/);
   if (m) openBook(decodeURIComponent(m[1])).catch(() => renderLibrary());
 }
