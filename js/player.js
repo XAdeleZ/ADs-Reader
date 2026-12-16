@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=10';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=10';
-import { estimateSeconds, hash } from './text.js?v=10';
+import * as db from './db.js?v=11';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=11';
+import { estimateSeconds, hash } from './text.js?v=11';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -502,6 +502,31 @@ export class Player extends EventTarget {
     });
   }
 
+  /**
+   * The current audio could not be played. Throw this copy away everywhere
+   * (memory + IndexedDB), synthesize it again and continue from the same
+   * sentence. Only a second failure for the same part is shown to the user.
+   */
+  async _onDecodeError() {
+    const cur = this.current;
+    const key = cur.entry.key;
+    const code = this.audio.error ? ` (media error ${this.audio.error.code}${this.audio.error.message ? `: ${this.audio.error.message}` : ''})` : '';
+    console.warn('Audio decode error', key, code);
+    this.prefetched.get(key)?.controller.abort();
+    this.prefetched.delete(key);
+    this._setCurrent(null);
+    await db.del('audio', key).catch(() => {});
+    if (this._recoverKey === key) {
+      this._recoverKey = null;
+      this._fail(new TtsError('unknown', `This part's audio could not be played${code}. Tap Retry to synthesize it again.`));
+      return;
+    }
+    this._recoverKey = key;
+    const pos = this.pos || { ch: cur.plan.ch, s: cur.plan.start };
+    this._emit('status', { message: 'Audio could not be played; synthesizing it again…' });
+    this.playFrom(pos.ch, pos.s);
+  }
+
   _fail(e) {
     this.bridging = false;
     try { this.audio.pause(); } catch { /* ignore */ }
@@ -530,6 +555,7 @@ export class Player extends EventTarget {
     a.preload = 'auto';
     a.addEventListener('timeupdate', () => {
       if (this.bridging || !this.current || this.state === 'loading') return;
+      if (this._recoverKey && a.currentTime > 2) this._recoverKey = null;
       const s = this._sentenceAt(this.current.entry, a.currentTime);
       if (!this.pos || this.pos.s !== s || this.pos.ch !== this.current.plan.ch) {
         this.pos = { ch: this.current.plan.ch, s };
@@ -548,9 +574,7 @@ export class Player extends EventTarget {
     });
     a.addEventListener('error', () => {
       if (this.bridging || !this.current) return;
-      const key = this.current.entry.key;
-      db.del('audio', key).catch(() => {});
-      this._fail(new TtsError('unknown', 'The audio for this part could not be decoded. Tap Retry.'));
+      this._onDecodeError();
     });
   }
 

@@ -94,19 +94,40 @@ export async function deleteBook(id) {
 
 // ---------- audio cache ----------
 
+// Audio is stored as raw bytes (ArrayBuffer), not as a Blob: WebKit can hand
+// back IndexedDB Blobs whose backing data is gone (notably after the page has
+// been in the background), and <audio> then fails with a decode error.
+// A fresh in-memory Blob is built from the bytes on every read.
+
+/** Returns { ...record, blob } or null. Unreadable legacy records are deleted. */
 export async function getAudio(key) {
-  const entry = await get('audio', key);
-  if (entry) {
-    // Touch for LRU; fire and forget.
-    entry.lastUsed = Date.now();
-    put('audio', entry).catch(() => {});
+  const rec = await get('audio', key);
+  if (!rec) return null;
+  let data = rec.data;
+  if (!data && rec.blob) {
+    // Legacy record from an older version: check that the Blob is still readable.
+    try {
+      data = await rec.blob.arrayBuffer();
+    } catch {
+      del('audio', key).catch(() => {});
+      return null;
+    }
   }
-  return entry;
+  if (!data || !data.byteLength) {
+    del('audio', key).catch(() => {});
+    return null;
+  }
+  const { blob: _legacy, data: _d, ...meta } = rec;
+  const stored = { ...meta, data, lastUsed: Date.now() };
+  put('audio', stored).catch(() => {}); // LRU touch (and migrates legacy records)
+  return { ...meta, blob: new Blob([data], { type: rec.type || 'audio/mpeg' }) };
 }
 
+/** Store an entry that carries an in-memory `blob`. The entry object itself is not changed. */
 export async function putAudio(entry) {
-  entry.lastUsed = Date.now();
-  return put('audio', entry);
+  const { blob, ...meta } = entry;
+  const data = await blob.arrayBuffer();
+  return put('audio', { ...meta, data, type: blob.type || 'audio/mpeg', size: data.byteLength, lastUsed: Date.now() });
 }
 
 /** Total size of cached audio in bytes. */

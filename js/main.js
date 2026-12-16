@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=10';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=10';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=10';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=10';
-import { normalizeLang, hash } from './text.js?v=10';
-import { Player } from './player.js?v=10';
-import { ReaderView } from './reader.js?v=10';
+import * as db from './db.js?v=11';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=11';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=11';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=11';
+import { normalizeLang, hash } from './text.js?v=11';
+import { Player } from './player.js?v=11';
+import { ReaderView } from './reader.js?v=11';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
