@@ -10,6 +10,12 @@
   <meta name="apple-mobile-web-app-title" content="AD's Reader">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <!-- Home-screen app (no address bar). The page works the same in a normal tab. -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#ffffff">
   <script>
     // Apply the saved theme before first paint (no light flash in dark mode).
     (function () {
@@ -19,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=16">
+  <link rel="stylesheet" href="css/app.css?v=17">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=16"></script>
+  <script type="module" src="js/main.js?v=17"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->

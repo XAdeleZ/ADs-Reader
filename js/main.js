@@ -1,13 +1,13 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=16';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=16';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=16';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=16';
-import { normalizeLang, hash, langName } from './text.js?v=16';
-import { Player } from './player.js?v=16';
-import * as sync from './sync.js?v=16';
-import { ReaderView } from './reader.js?v=16';
+import * as db from './db.js?v=17';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=17';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=17';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=17';
+import { normalizeLang, hash, langName } from './text.js?v=17';
+import { Player } from './player.js?v=17';
+import * as sync from './sync.js?v=17';
+import { ReaderView } from './reader.js?v=17';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -518,6 +518,9 @@ const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(theme) {
   const t = theme === 'auto' || !theme ? (darkQuery.matches ? 'dark' : 'light') : theme;
   document.documentElement.dataset.theme = t;
+  // Tint the browser / status bar to match the top bar.
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = t === 'dark' ? '#1f1f1f' : '#ffffff';
 }
 darkQuery.addEventListener?.('change', () => applyTheme(getSettings().theme));
 onSettingsChange(() => sync.markDirty());
