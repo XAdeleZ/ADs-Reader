@@ -5,7 +5,7 @@
 //   }
 // Sentences keep trailing whitespace so they can be rendered back verbatim.
 
-import { splitSentences, detectLang, normalizeLang } from './text.js?v=18';
+import { splitSentences, detectLang, normalizeLang } from './text.js?v=19';
 
 export const PARSER_VERSION = 1;
 
@@ -170,6 +170,64 @@ async function readToc(zip, opfDir, manifest, opf) {
   return titles;
 }
 
+const IMG_TYPES = /^image\/(jpeg|png|gif|webp|svg\+xml)$/;
+
+/**
+ * Find the cover image of an opened EPUB. Order: EPUB3 "cover-image" item,
+ * EPUB2 <meta name="cover">, <guide> cover page, then the first image in the
+ * first few spine documents. Returns a Blob or null.
+ */
+async function findCover(zip, opf, opfDir, manifest, spine) {
+  const asBlob = async (path, type) => {
+    const f = zipFile(zip, path);
+    if (!f) return null;
+    const buf = await f.async('arraybuffer');
+    return buf.byteLength ? new Blob([buf], { type: type || 'image/jpeg' }) : null;
+  };
+  const isImg = (m) => m && IMG_TYPES.test(m.type || '');
+  let item = manifest.find((m) => (m.properties || '').split(/\s+/).includes('cover-image') && isImg(m));
+  if (!item) {
+    const metaCover = byLocalName(opf, 'meta').find((m) => m.getAttribute('name') === 'cover')?.getAttribute('content');
+    item = manifest.find((m) => m.id === metaCover && isImg(m))
+      || manifest.find((m) => isImg(m) && /(^|[\/_-])cover/i.test(m.href) );
+  }
+  if (item) return asBlob(resolvePath(opfDir, item.href), item.type);
+
+  // A cover page (guide) or the first pages: use their first image.
+  const pages = [];
+  const guideCover = byLocalName(opf, 'reference').find((r) => /cover/i.test(r.getAttribute('type') || ''));
+  if (guideCover) pages.push(resolvePath(opfDir, guideCover.getAttribute('href') || ''));
+  for (const m of spine.slice(0, 3)) pages.push(resolvePath(opfDir, m.href));
+  for (const path of pages) {
+    const f = zipFile(zip, path);
+    if (!f) continue;
+    const doc = parseXhtml(await f.async('string'));
+    const img = byLocalName(doc, 'img')[0] || byLocalName(doc, 'image')[0];
+    const src = img && (img.getAttribute('src') || img.getAttribute('href') || img.getAttributeNS('http://www.w3.org/1999/xlink', 'href'));
+    if (!src) continue;
+    const imgPath = resolvePath(dirOf(path), src);
+    const m = manifest.find((x) => resolvePath(opfDir, x.href) === imgPath);
+    const blob = await asBlob(imgPath, m?.type);
+    if (blob) return blob;
+  }
+  return null;
+}
+
+/** Cover of an EPUB file (used to add covers to books imported before covers existed). */
+export async function extractEpubCover(file) {
+  const zip = await window.JSZip.loadAsync(file);
+  const cdoc = parseXml(await zipFile(zip, 'META-INF/container.xml').async('string'), 'application/xml');
+  const opfPath = byLocalName(cdoc, 'rootfile')[0].getAttribute('full-path');
+  const opf = parseXml(await zipFile(zip, opfPath).async('string'), 'application/xml');
+  const opfDir = dirOf(opfPath);
+  const manifest = byLocalName(opf, 'item').map((el) => ({
+    id: el.getAttribute('id'), href: el.getAttribute('href'), type: el.getAttribute('media-type'), properties: el.getAttribute('properties'),
+  }));
+  const byId = new Map(manifest.map((m) => [m.id, m]));
+  const spine = byLocalName(opf, 'itemref').map((el) => byId.get(el.getAttribute('idref'))).filter(Boolean);
+  return findCover(zip, opf, opfDir, manifest, spine);
+}
+
 export async function parseEpub(file, onProgress = () => {}) {
   if (!window.JSZip) throw new Error('JSZip failed to load.');
   let zip;
@@ -207,6 +265,7 @@ export async function parseEpub(file, onProgress = () => {}) {
     .filter((m) => m && /html|xml/.test(m.type || 'html'));
 
   const toc = await readToc(zip, opfDir, manifest, opf);
+  const cover = await findCover(zip, opf, opfDir, manifest, spine).catch(() => null);
 
   const raw = [];
   for (let i = 0; i < spine.length; i++) {
@@ -229,7 +288,7 @@ export async function parseEpub(file, onProgress = () => {}) {
     blocks: sentenceBlocks(c.raw, lang),
   })).filter((c) => c.blocks.length);
 
-  return { meta: { title, author, lang, declaredLang, format: 'epub' }, chapters };
+  return { meta: { title, author, lang, declaredLang, format: 'epub', cover }, chapters };
 }
 
 // ---------------------------------------------------------------- TXT

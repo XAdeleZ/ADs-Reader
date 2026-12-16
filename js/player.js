@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=18';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=18';
-import { estimateSeconds, hash } from './text.js?v=18';
+import * as db from './db.js?v=19';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=19';
+import { estimateSeconds, hash } from './text.js?v=19';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -600,16 +600,26 @@ export class Player extends EventTarget {
     const title = this.chapterTitles?.[ch] || this.book.title;
     const artist = this.book.author ? `${this.book.title} — ${this.book.author}` : this.book.title;
     const md = navigator.mediaSession.metadata;
-    if (md && md.title === title && md.artist === artist) return;
+    const art = this.artwork || '';
+    if (md && md.title === title && md.artist === artist && this._artShown === art) return;
+    this._artShown = art;
     navigator.mediaSession.metadata = new MediaMetadata({
       title,
       artist,
       album: this.book.title,
-      artwork: [
-        { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-        { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-      ],
+      artwork: art
+        ? [{ src: art, sizes: '512x512', type: 'image/jpeg' }]
+        : [
+          { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        ],
     });
+  }
+
+  /** Square cover image (data URL) for the system media controls. */
+  setArtwork(url) {
+    this.artwork = url || null;
+    if (this.pos && navigator.mediaSession?.metadata) this._updateMediaMetadata(this.pos.ch);
   }
 
   _updatePositionState() {

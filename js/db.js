@@ -7,7 +7,7 @@
 //   audio    - synthesized audio cache (Blob + marks) key: key; indexes: bookId, lastUsed
 
 const DB_NAME = 'ads-reader';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: covers store
 
 let dbPromise = null;
 
@@ -21,6 +21,7 @@ function open() {
       if (!db.objectStoreNames.contains('content')) db.createObjectStore('content', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('progress')) db.createObjectStore('progress', { keyPath: 'bookId' });
+      if (!db.objectStoreNames.contains('covers')) db.createObjectStore('covers', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('audio')) {
         const s = db.createObjectStore('audio', { keyPath: 'key' });
         s.createIndex('bookId', 'bookId');
@@ -85,8 +86,8 @@ export async function addBook(meta, content, file) {
 }
 
 export async function deleteBook(id) {
-  await tx(['books', 'content', 'files', 'progress'], 'readwrite', (t) => {
-    for (const s of ['books', 'content', 'files']) t.objectStore(s).delete(id);
+  await tx(['books', 'content', 'files', 'progress', 'covers'], 'readwrite', (t) => {
+    for (const s of ['books', 'content', 'files', 'covers']) t.objectStore(s).delete(id);
     t.objectStore('progress').delete(id);
   });
   await clearAudio(id);

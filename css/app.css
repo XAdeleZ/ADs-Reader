@@ -108,6 +108,11 @@ button, input, select { font: inherit; color: inherit; }
   background: #d93a30; color: #fff; font-weight: 600; font-size: 0.95em;
 }
 .book-main { flex: 1; min-width: 0; }
+.book-cover {
+  width: 48px; height: 68px; flex: none; border-radius: 4px; object-fit: cover;
+  background: var(--line); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.book-cover:not([src]) { visibility: hidden; }
 .book-title { font-weight: 600; }
 .book-sub { font-size: 0.85em; color: var(--muted); }
 .badge { font-size: 0.75em; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }

@@ -1,13 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=18';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=18';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=18';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=18';
-import { normalizeLang, hash, langName } from './text.js?v=18';
-import { Player } from './player.js?v=18';
-import * as sync from './sync.js?v=18';
-import { ReaderView } from './reader.js?v=18';
+import * as db from './db.js?v=19';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=19';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=19';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=19';
+import { normalizeLang, hash, langName } from './text.js?v=19';
+import { Player } from './player.js?v=19';
+import * as covers from './covers.js?v=19';
+import * as sync from './sync.js?v=19';
+import { ReaderView } from './reader.js?v=19';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -233,6 +234,8 @@ async function openBook(id) {
   state.pos = pos;
   player.load(book, content);
   player.pos = { ...pos };
+  player.setArtwork(null);
+  covers.getCover(book).then((u) => { if (state.book?.id === book.id) player.setArtwork(u.art); }).catch(() => {});
 
   book.lastOpened = Date.now();
   db.put('books', book).catch(() => {});
@@ -274,6 +277,7 @@ async function renderLibrary() {
     li.innerHTML = `
       <button class="book-del" type="button" tabindex="-1">Delete</button>
       <div class="book-row">
+        <img class="book-cover" alt="" decoding="async">
         <div class="book-main">
           <div class="book-title ellipsis"></div>
           <div class="book-sub ellipsis"><span class="badge"></span><span class="author"></span></div>
@@ -284,11 +288,14 @@ async function renderLibrary() {
     li.querySelector('.badge').textContent = `${b.format.toUpperCase()} · ${langName(b.lang)}`;
     li.querySelector('.author').textContent = [b.author, p ? `${p.pct.toFixed(0)}%` : 'Not started'].filter(Boolean).join(' · ');
     li.querySelector('.bar-mini > div').style.width = `${p?.pct || 0}%`;
+    const coverImg = li.querySelector('.book-cover');
+    covers.getCover(b).then((u) => { coverImg.src = u.thumb; }).catch(() => { coverImg.hidden = true; });
     bindSwipe(li, () => openBook(b.id));
     li.querySelector('.book-del').onclick = async (e) => {
       e.stopPropagation();
       if (!confirm(`Delete "${b.title}" and its saved audio?`)) { closeSwipe(); return; }
       await db.deleteBook(b.id);
+      covers.forgetCover(b.id);
       sync.markDirty();
       renderLibrary();
     };
@@ -378,6 +385,8 @@ $('file-input').onchange = async (e) => {
         book.total = book.chapterCounts.reduce((a, b) => a + b, 0);
       }
       await db.addBook(book, content, file);
+      covers.forgetCover(id);
+      await covers.saveCover(book, meta.cover).catch((e) => console.warn('Cover failed', e));
       sync.markDirty();
       lastId = id;
       toast(existing ? `Updated "${meta.title}".` : `Added "${meta.title}" (${normalizeLang(book.lang).locale}).`);
