@@ -153,6 +153,7 @@ dialog.sheet {
   border: 0; padding: 0; margin: auto;
   width: min(560px, 100vw); max-width: 100vw;
   max-height: min(88vh, 900px);
+  max-height: min(88dvh, 900px);
   border-radius: 14px;
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
@@ -165,7 +166,9 @@ dialog::backdrop { background: rgba(0,0,0,0.35); }
 }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); margin: 0; flex: none; }
 .sheet-head h2 { font-size: 1.1em; margin: 0; }
-.sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px calc(16px + var(--safe-b)); flex: 1; }
+/* flex-basis must be auto, not 0%: WebKit sizes an auto-height column flex
+   container from the basis, so `flex: 1` collapses the sheet to its header. */
+.sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px calc(16px + var(--safe-b)); flex: 1 1 auto; min-height: 0; }
 .sheet-body section { padding: 8px 0 14px; border-bottom: 1px solid var(--line); }
 .sheet-body section:last-child { border-bottom: 0; }
 .sheet-body h3 { font-size: 0.95em; margin: 8px 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
