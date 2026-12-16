@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=13';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=13';
-import { estimateSeconds, hash } from './text.js?v=13';
+import * as db from './db.js?v=14';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=14';
+import { estimateSeconds, hash } from './text.js?v=14';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -595,14 +595,20 @@ export class Player extends EventTarget {
 
   _updateMediaMetadata(ch) {
     if (!('mediaSession' in navigator) || !this.book || !window.MediaMetadata) return;
+    // iOS shows title + artist; album is usually hidden. So: chapter on the
+    // first line, "Book — Author" on the second.
     const title = this.chapterTitles?.[ch] || this.book.title;
+    const artist = this.book.author ? `${this.book.title} — ${this.book.author}` : this.book.title;
     const md = navigator.mediaSession.metadata;
-    if (md && md.title === title && md.album === this.book.title) return;
+    if (md && md.title === title && md.artist === artist) return;
     navigator.mediaSession.metadata = new MediaMetadata({
       title,
-      artist: this.book.author || '',
+      artist,
       album: this.book.title,
-      artwork: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }],
+      artwork: [
+        { src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+        { src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      ],
     });
   }
 

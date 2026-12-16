@@ -4,7 +4,7 @@
   --muted: #6b6b70;
   --line: #e3e0da;
   --panel: #ffffff;
-  --accent: #2f6f5e;
+  --accent: #2c654f; /* matches the icon's green */
   --accent-fg: #ffffff;
   --hl: #fff0b3;
   --hl-line: #e8c547;
@@ -123,8 +123,9 @@ button, input, select { font: inherit; color: inherit; }
 #reader-text:lang(en) { font-family: Charter, Georgia, "Times New Roman", serif; hyphens: auto; -webkit-hyphens: auto; }
 #reader-text p { margin: 0 0 0.9em; }
 #reader-text h2 { font-size: 1.2em; line-height: 1.5; margin: 1.2em 0 0.8em; }
-.s { cursor: pointer; border-radius: 3px; transition: background-color 0.15s; -webkit-tap-highlight-color: transparent; }
-.s.cur { background: var(--hl); box-shadow: 0 0 0 2px var(--hl); }
+.s { cursor: pointer; border-radius: 3px; -webkit-tap-highlight-color: transparent; }
+.s.cur { background: var(--hl); box-shadow: 0 0 0 2px var(--hl); animation: hl-in 0.15s ease-out; }
+@keyframes hl-in { from { background-color: transparent; box-shadow: 0 0 0 2px transparent; } }
 .chapter-nav { display: flex; justify-content: space-between; gap: 8px; max-width: 42em; margin: 24px auto 0; }
 
 .follow {

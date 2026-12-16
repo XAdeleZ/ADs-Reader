@@ -1,15 +1,15 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=13';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=13';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=13';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=13';
-import { normalizeLang, hash } from './text.js?v=13';
-import { Player } from './player.js?v=13';
-import { ReaderView } from './reader.js?v=13';
+import * as db from './db.js?v=14';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=14';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=14';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=14';
+import { normalizeLang, hash } from './text.js?v=14';
+import { Player } from './player.js?v=14';
+import { ReaderView } from './reader.js?v=14';
 
 const $ = (id) => document.getElementById(id);
-const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
+const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
 const GENDER_LABELS = { Female: 'Female', Male: 'Male', Neutral: 'Neutral' };
 const PREFERRED_DEFAULTS = {
   zh: ['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoxiaoNeural'],

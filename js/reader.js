@@ -28,16 +28,17 @@ export class ReaderView {
       const span = e.target.closest?.('.s');
       if (span) this.onTap(Number(span.dataset.i));
     });
-    // A finger on the text always wins over a running scroll animation.
-    scroller.addEventListener('touchstart', () => { this._cancelAnim(); this.programmaticUntil = 0; }, { passive: true });
+    // A finger on the text always wins over a running smooth scroll.
+    scroller.addEventListener('touchstart', () => { this.programmaticUntil = 0; }, { passive: true });
     const markUser = () => {
       if (Date.now() < this.programmaticUntil) return;
       this.userScrollAt = Date.now();
-      this._updateFollow();
+      this._followSoon();
     };
     scroller.addEventListener('touchmove', markUser, { passive: true });
     scroller.addEventListener('wheel', markUser, { passive: true });
-    scroller.addEventListener('scroll', () => this._updateFollow(), { passive: true });
+    // Don't measure layout on every scroll frame; check once scrolling pauses.
+    scroller.addEventListener('scroll', () => this._followSoon(), { passive: true });
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden && this.pendingScroll) this.scrollToCurrent(false);
     });
@@ -95,48 +96,29 @@ export class ReaderView {
     if (!span) return;
     if (document.hidden) { this.pendingScroll = true; return; }
     this.pendingScroll = false;
-    if (!force && (!this.autoScroll || this.suspended)) { this._updateFollow(); return; }
+    if (!force && (!this.autoScroll || this.suspended)) { this._followSoon(); return; }
     const sr = this.scroller.getBoundingClientRect();
     const r = span.getBoundingClientRect();
     const top = r.top - sr.top;
     const h = sr.height;
-    // Only move when the sentence leaves the comfortable middle band.
-    if (!force && top > h * 0.15 && r.bottom - sr.top < h * 0.75) return;
+    // Only move once the sentence has drifted past ~55% of the pane (or above it),
+    // then bring it back to ~30% from the top.
+    if (!force && top > h * 0.08 && r.bottom - sr.top < h * 0.55) return;
     const max = this.scroller.scrollHeight - this.scroller.clientHeight;
-    const target = Math.max(0, Math.min(max, this.scroller.scrollTop + top - h * 0.35));
+    const target = Math.max(0, Math.min(max, this.scroller.scrollTop + top - h * 0.3));
+    if (Math.abs(target - this.scroller.scrollTop) < 2) return;
     if (force) this.userScrollAt = 0;
-    if (instant) {
-      this._cancelAnim();
-      this.programmaticUntil = Date.now() + 100;
-      this.scroller.scrollTop = target;
-    } else {
-      this._animateTo(target, force ? 420 : 600);
-    }
-    this._updateFollow();
+    // Native smooth scrolling runs on the compositor, so it stays fluid even
+    // while the page is busy (highlight changes, audio prefetch).
+    this.programmaticUntil = Date.now() + (instant ? 150 : 900);
+    this.scroller.scrollTo({ top: target, behavior: instant ? 'auto' : 'smooth' });
+    this._followSoon();
   }
 
-  /** Ease-out scroll animation; a touch by the user cancels it. */
-  _animateTo(target, duration) {
-    this._cancelAnim();
-    const el = this.scroller;
-    const from = el.scrollTop;
-    const dist = target - from;
-    if (Math.abs(dist) < 2) return;
-    const t0 = performance.now();
-    this.programmaticUntil = Date.now() + duration + 100;
-    const ease = (t) => 1 - Math.pow(1 - t, 3);
-    const step = (now) => {
-      const t = Math.min(1, (now - t0) / duration);
-      el.scrollTop = from + dist * ease(t);
-      if (t < 1) this._anim = requestAnimationFrame(step);
-      else this._anim = 0;
-    };
-    this._anim = requestAnimationFrame(step);
-  }
-
-  _cancelAnim() {
-    if (this._anim) cancelAnimationFrame(this._anim);
-    this._anim = 0;
+  /** Re-check the "back to current" button once scrolling has settled. */
+  _followSoon() {
+    clearTimeout(this._followTimer);
+    this._followTimer = setTimeout(() => this._updateFollow(), 180);
   }
 
   _updateFollow() {
