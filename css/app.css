@@ -148,27 +148,34 @@ button, input, select { font: inherit; color: inherit; }
 .player-info { display: flex; justify-content: space-between; gap: 8px; padding: 2px 14px 8px; min-height: 1.6em; }
 .player-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- dialogs (bottom sheets) ---------- */
+/* ---------- dialogs (bottom sheets) ----------
+   Plain block layout on purpose: the dialog itself scrolls and the header is
+   sticky. Flex-column sizing inside an auto-height <dialog> collapsed the
+   sheet to a thin strip on iPad WebKit. */
 dialog.sheet {
   border: 0; padding: 0; margin: auto;
   width: min(560px, 100vw); max-width: 100vw;
-  max-height: min(88vh, 900px);
-  max-height: min(88dvh, 900px);
+  min-height: min(60vh, 520px);
+  max-height: 88vh;
+  max-height: 88dvh;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   border-radius: 14px;
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
-  overflow: hidden;
 }
-dialog.sheet[open] { display: flex; flex-direction: column; }
+#toc-dialog, #book-dialog { min-height: 0; }
 dialog::backdrop { background: rgba(0,0,0,0.35); }
 @media (max-width: 600px) {
-  dialog.sheet { margin: auto 0 0; width: 100vw; border-radius: 14px 14px 0 0; max-height: 92vh; }
+  dialog.sheet { margin: auto 0 0; width: 100vw; border-radius: 14px 14px 0 0; max-height: 92vh; max-height: 92dvh; }
 }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); margin: 0; flex: none; }
+.sheet-head {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 58px; padding: 0 14px; margin: 0;
+  border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 3; background: var(--panel);
+}
 .sheet-head h2 { font-size: 1.1em; margin: 0; }
-/* flex-basis must be auto, not 0%: WebKit sizes an auto-height column flex
-   container from the basis, so `flex: 1` collapses the sheet to its header. */
-.sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 6px 14px calc(16px + var(--safe-b)); flex: 1 1 auto; min-height: 0; }
+.sheet-body { padding: 6px 14px calc(16px + var(--safe-b)); }
 .sheet-body section { padding: 8px 0 14px; border-bottom: 1px solid var(--line); }
 .sheet-body section:last-child { border-bottom: 0; }
 .sheet-body h3 { font-size: 0.95em; margin: 8px 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -185,7 +192,7 @@ input[type=range] { width: 100%; }
 .lang-voice .lang { width: 5.5em; flex: none; font-weight: 600; }
 .lang-voice .name { flex: 1; min-width: 0; }
 
-.sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; flex: none; }
+.sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; position: sticky; top: 58px; z-index: 2; background: var(--panel); }
 .sheet-filters select { width: auto; flex: 1 1 8em; }
 .sheet-filters input[type=search] { flex: 2 1 10em; width: auto; }
 .voice-list, .toc-list { list-style: none; margin: 0; }
