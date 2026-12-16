@@ -1,4 +1,4 @@
-# AD-s-Reader (Listen Reader)
+# AD's Reader
 
 A browser-only EPUB/TXT read-along app that uses **your own Azure Speech key**.
 Made for iPad (Chrome/Safari, WebKit), including Split View and background playback.

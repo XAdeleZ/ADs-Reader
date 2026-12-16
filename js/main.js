@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=11';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=11';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=11';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=11';
-import { normalizeLang, hash } from './text.js?v=11';
-import { Player } from './player.js?v=11';
-import { ReaderView } from './reader.js?v=11';
+import * as db from './db.js?v=12';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=12';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=12';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=12';
+import { normalizeLang, hash } from './text.js?v=12';
+import { Player } from './player.js?v=12';
+import { ReaderView } from './reader.js?v=12';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
@@ -668,7 +668,8 @@ async function updateWakeLock() {
 $('export-backup').onclick = async () => {
   const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')]);
   const data = {
-    app: 'listen-reader', version: 1, exportedAt: new Date().toISOString(),
+    app: 'listen-reader', // internal id, kept so older backups stay compatible
+    version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(),
     books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, lang: b.lang, voice: b.voice, format: b.format })),
     progress,
@@ -676,7 +677,7 @@ $('export-backup').onclick = async () => {
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `listen-reader-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `ads-reader-backup-${new Date().toISOString().slice(0, 10)}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -689,7 +690,7 @@ $('import-backup').onchange = async (e) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.app !== 'listen-reader') throw new Error('Not a Listen Reader backup file.');
+    if (data.app !== 'listen-reader') throw new Error("Not an AD's Reader backup file.");
     if (data.settings) replaceSettings({ ...data.settings, region: data.settings.region || getSettings().region });
     const books = await db.getAll('books');
     const byId = new Map(books.map((b) => [b.id, b]));
