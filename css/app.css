@@ -30,6 +30,9 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+/* Pin the document: only inner panes scroll. On iOS the whole page can
+   otherwise be pushed up (keyboard, scrollIntoView) and stay there. */
+html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--fg);

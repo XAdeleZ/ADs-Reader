@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=7';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=7';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=7';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=7';
-import { normalizeLang, hash } from './text.js?v=7';
-import { Player } from './player.js?v=7';
-import { ReaderView } from './reader.js?v=7';
+import * as db from './db.js?v=8';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=8';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=8';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=8';
+import { normalizeLang, hash } from './text.js?v=8';
+import { Player } from './player.js?v=8';
+import { ReaderView } from './reader.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
@@ -574,8 +574,11 @@ $('open-toc').onclick = () => {
     li.onclick = () => { $('toc-dialog').close(); player.unlock(); goChapter(i); };
     list.appendChild(li);
   });
-  $('toc-dialog').showModal();
-  list.querySelector('.current')?.scrollIntoView({ block: 'center' });
+  const dlg = $('toc-dialog');
+  dlg.showModal();
+  // Scroll only the dialog (scrollIntoView would also move the whole page on iOS).
+  const cur = list.querySelector('.current');
+  if (cur) dlg.scrollTop = Math.max(0, cur.offsetTop - dlg.clientHeight / 2);
 };
 
 // ---------------------------------------------------------------- book settings
@@ -710,6 +713,26 @@ $('import-backup').onchange = async (e) => {
     toast(`Import failed: ${err.message}`, 6000);
   }
 };
+
+// ---------------------------------------------------------------- keep the page pinned
+
+// The document itself must never stay scrolled: if iOS moves it (keyboard,
+// focus, rubber-banding), put it back once no text field is being edited.
+function isEditing() {
+  const el = document.activeElement;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+    && !['checkbox', 'range', 'file', 'button'].includes(el.type);
+}
+function resetPageScroll() {
+  if (isEditing()) return;
+  if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+  if (document.documentElement.scrollTop) document.documentElement.scrollTop = 0;
+  if (document.body.scrollTop) document.body.scrollTop = 0;
+}
+window.addEventListener('scroll', resetPageScroll, { passive: true });
+document.addEventListener('focusout', () => setTimeout(resetPageScroll, 150));
+window.visualViewport?.addEventListener('resize', () => setTimeout(resetPageScroll, 150));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resetPageScroll(); });
 
 // ---------------------------------------------------------------- startup
 
