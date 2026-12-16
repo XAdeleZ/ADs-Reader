@@ -18,6 +18,8 @@ Made for iPad (Chrome/Safari, WebKit), including Split View and background playb
   keeps the audio session alive until the real audio arrives.
 - Audio is cached in IndexedDB (size cap in Settings), so re-listening costs nothing.
 - MediaSession: play/pause, previous/next segment, back/forward one sentence.
+- Optional sync: reading progress and settings are saved automatically to a private GitHub gist
+  (fine-grained token with "Gists: Read and write"). The Azure key and the books are never uploaded.
 
 ## Deploy (GitHub Pages)
 

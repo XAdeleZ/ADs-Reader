@@ -19,11 +19,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=15">
+  <link rel="stylesheet" href="css/app.css?v=16">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=15"></script>
+  <script type="module" src="js/main.js?v=16"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -34,6 +34,9 @@
       <input id="file-input" type="file" accept=".epub,.txt,application/epub+zip,text/plain" multiple hidden>
       <button class="btn icon" id="open-settings" aria-label="Settings" title="Settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </header>
+    <div id="sync-warning" class="notice" hidden>
+      <span id="sync-warning-text"></span> <button class="link" data-action="settings">Open Settings</button>
+    </div>
     <div id="setup-hint" class="notice" hidden>
       Add your Azure Speech key and region in <button class="link" data-action="settings">Settings</button> to start listening.
     </div>
@@ -175,6 +178,37 @@
           <input id="set-cache" type="number" min="50" max="5000" step="50" inputmode="numeric">
         </label>
         <button class="btn" id="clear-cache" type="button">Clear audio cache</button>
+      </section>
+
+      <section>
+        <h3>Sync (GitHub)</h3>
+        <p class="small">Reading progress and settings are saved automatically to a private gist in your GitHub account,
+          so nothing is lost if the browser clears its data. Your Azure key and the books themselves are never uploaded.</p>
+        <div id="sync-off">
+          <label class="field">GitHub token
+            <span class="row">
+              <input id="sync-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_… or ghp_…">
+              <button class="btn primary" id="sync-connect" type="button">Connect</button>
+            </span>
+          </label>
+          <details class="small">
+            <summary>How to get a token</summary>
+            <ol>
+              <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com → Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
+              <li>Name it (e.g. "AD's Reader"), choose an expiration (or "No expiration").</li>
+              <li>Repository access: "Public repositories" is fine (no repository access is needed).</li>
+              <li>Under <b>Account permissions</b>, set <b>Gists</b> to <b>Read and write</b>. Nothing else.</li>
+              <li>Generate, copy the token, paste it here. Keep a copy somewhere safe (e.g. Notes / a password manager).</li>
+            </ol>
+          </details>
+        </div>
+        <div id="sync-on" hidden>
+          <p class="small"><span id="sync-status"></span></p>
+          <div class="row">
+            <button class="btn" id="sync-now" type="button">Sync now</button>
+            <button class="btn danger" id="sync-disconnect" type="button">Disconnect</button>
+          </div>
+        </div>
       </section>
 
       <section>

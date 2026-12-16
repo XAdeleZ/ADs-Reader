@@ -56,7 +56,8 @@ export function getSettings() {
 }
 
 export function updateSettings(patch) {
-  current = { ...current, ...patch };
+  // updatedAt lets sync decide which device's settings are newer.
+  current = { ...current, ...patch, updatedAt: Date.now() };
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(current));
   for (const fn of listeners) fn(current, patch);
 }

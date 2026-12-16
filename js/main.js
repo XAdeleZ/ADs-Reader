@@ -1,12 +1,13 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=15';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=15';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=15';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=15';
-import { normalizeLang, hash, langName } from './text.js?v=15';
-import { Player } from './player.js?v=15';
-import { ReaderView } from './reader.js?v=15';
+import * as db from './db.js?v=16';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=16';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=16';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=16';
+import { normalizeLang, hash, langName } from './text.js?v=16';
+import { Player } from './player.js?v=16';
+import * as sync from './sync.js?v=16';
+import { ReaderView } from './reader.js?v=16';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -129,7 +130,7 @@ player.addEventListener('state', (e) => {
     hideStatus();
   }
   updateWakeLock();
-  if (!active) saveProgressNow();
+  if (!active) Promise.resolve(saveProgressNow()).then(() => sync.flush());
 });
 
 player.addEventListener('status', (e) => showStatus(e.detail.message, { retry: false }));
@@ -209,10 +210,15 @@ function saveProgressNow() {
     bookId: state.book.id, ch: state.pos.ch, s: state.pos.s,
     pct: bookPercent(state.book, state.pos), updatedAt: Date.now(),
   };
-  db.put('progress', rec).catch((e) => console.warn('Saving progress failed', e));
+  return db.put('progress', rec)
+    .then(() => sync.markDirty())
+    .catch((e) => console.warn('Saving progress failed', e));
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgressNow(); else updateWakeLock(); });
-window.addEventListener('pagehide', saveProgressNow);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) Promise.resolve(saveProgressNow()).then(() => sync.flush());
+  else updateWakeLock();
+});
+window.addEventListener('pagehide', () => { saveProgressNow(); sync.flush(); });
 
 async function openBook(id) {
   player.stop();
@@ -283,12 +289,14 @@ async function renderLibrary() {
       e.stopPropagation();
       if (!confirm(`Delete "${b.title}" and its saved audio?`)) { closeSwipe(); return; }
       await db.deleteBook(b.id);
+      sync.markDirty();
       renderLibrary();
     };
     list.appendChild(li);
   }
   $('library-empty').hidden = books.length > 0;
   $('setup-hint').hidden = hasCredentials();
+  renderSyncWarning();
 }
 
 // Swipe left on a book to reveal Delete. Only one row is open at a time.
@@ -353,20 +361,24 @@ $('file-input').onchange = async (e) => {
       // Stable id from content, so a backup restores progress after re-importing the same file.
       const id = `${meta.format}-${hash(`${meta.title}|${meta.author}|${total}|${chapters[0]?.blocks[0]?.s[0] || ''}`)}`;
       const existing = await db.get('books', id);
+      // Re-importing a book after the browser cleared its data: reuse the
+      // language / voice choice remembered in the synced gist.
+      const prev = existing || sync.rememberedBook(id);
       const book = {
         id, title: meta.title, author: meta.author, format: meta.format,
-        lang: existing?.lang || meta.lang, detectedLang: meta.lang, declaredLang: meta.declaredLang,
-        voice: existing?.voice || null,
+        lang: prev?.lang || meta.lang, detectedLang: meta.lang, declaredLang: meta.declaredLang,
+        voice: prev?.voice || null,
         chapterCounts: counts, total,
         addedAt: existing?.addedAt || Date.now(), lastOpened: Date.now(), parserVersion: PARSER_VERSION,
       };
       let content = { id, chapters };
-      if (existing && existing.lang !== meta.lang) {
-        content = { id, chapters: resplit(chapters, normalizeLang(existing.lang).locale) };
+      if (book.lang !== meta.lang) {
+        content = { id, chapters: resplit(chapters, normalizeLang(book.lang).locale) };
         book.chapterCounts = content.chapters.map((c) => c.blocks.reduce((n, b) => n + b.s.length, 0));
         book.total = book.chapterCounts.reduce((a, b) => a + b, 0);
       }
       await db.addBook(book, content, file);
+      sync.markDirty();
       lastId = id;
       toast(existing ? `Updated "${meta.title}".` : `Added "${meta.title}" (${normalizeLang(book.lang).locale}).`);
     } catch (err) {
@@ -399,6 +411,7 @@ function openSettings() {
   $('set-wakelock').checked = s.wakeLock;
   $('set-font').value = s.fontSize;
   $('set-theme').value = s.theme || 'auto';
+  renderSyncSettings();
   $('set-cache').value = s.cacheMB;
   $('key-status').textContent = state.voices ? `${state.voices.length} voices loaded.` : '';
   showRateLabels();
@@ -408,7 +421,7 @@ function openSettings() {
 }
 $('open-settings').onclick = openSettings;
 $('reader-settings').onclick = openSettings;
-document.querySelector('[data-action=settings]').onclick = openSettings;
+document.querySelectorAll('[data-action=settings]').forEach((el) => { el.onclick = openSettings; });
 $('settings-dialog').addEventListener('close', () => {
   saveKeyFields();
   if (!state.book) renderLibrary();
@@ -507,6 +520,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.theme = t;
 }
 darkQuery.addEventListener?.('change', () => applyTheme(getSettings().theme));
+onSettingsChange(() => sync.markDirty());
 function applyVisualSettings(s) {
   document.documentElement.style.setProperty('--font-size', `${s.fontSize}px`);
   reader.autoScroll = s.autoScroll;
@@ -674,6 +688,7 @@ $('book-lang').onchange = async () => {
   state.content = { id: b.id, chapters };
   await db.put('content', state.content);
   await db.put('books', b);
+  sync.markDirty();
   await db.clearAudio(b.id);
   player.load(b, state.content);
   state.pos = { ch: state.ch, s: 0 };
@@ -694,6 +709,7 @@ $('book-voice-change').onclick = () => {
     onPick: async (name) => {
       b.voice = name;
       await db.put('books', b);
+      sync.markDirty();
       renderBookDialog();
       player.paramsChanged();
     },
@@ -702,6 +718,7 @@ $('book-voice-change').onclick = () => {
 $('book-voice-reset').onclick = async () => {
   state.book.voice = null;
   await db.put('books', state.book);
+  sync.markDirty();
   renderBookDialog();
   player.paramsChanged();
 };
@@ -799,10 +816,98 @@ document.addEventListener('focusout', () => setTimeout(resetPageScroll, 150));
 window.visualViewport?.addEventListener('resize', () => setTimeout(resetPageScroll, 150));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resetPageScroll(); });
 
+// ---------------------------------------------------------------- sync (GitHub gist)
+
+function ago(t) {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+function renderSyncSettings() {
+  const on = sync.isEnabled();
+  $('sync-off').hidden = on;
+  $('sync-on').hidden = !on;
+  if (!on) return;
+  const st = sync.getState();
+  const el = $('sync-status');
+  if (st.error) {
+    el.textContent = `Sync problem: ${st.error}${st.lastOk ? ` Last successful sync ${ago(st.lastOk)}.` : ''}`;
+    el.style.color = 'var(--danger)';
+  } else {
+    el.textContent = st.lastOk ? `Connected. Last synced ${ago(st.lastOk)}.` : 'Connected.';
+    el.style.color = '';
+  }
+}
+
+function renderSyncWarning() {
+  const show = sync.isFailingLong();
+  $('sync-warning').hidden = !show;
+  if (show) {
+    const st = sync.getState();
+    $('sync-warning-text').textContent = `Sync has not worked for ${ago(st.failingSince).replace(' ago', '')}: ${st.error}`;
+  }
+}
+
+sync.onStateChange(() => {
+  if ($('settings-dialog').open) renderSyncSettings();
+  renderSyncWarning();
+});
+
+/** After remote data arrived: refresh what is on screen. */
+function afterRemoteChange() {
+  if (!state.book) renderLibrary();
+  if ($('settings-dialog').open) openSettings();
+}
+
+$('sync-connect').onclick = async () => {
+  const token = $('sync-token').value.trim();
+  if (!token) { toast('Paste your GitHub token first.'); return; }
+  $('sync-connect').disabled = true;
+  try {
+    const changed = await sync.connect(token);
+    $('sync-token').value = '';
+    toast(changed ? 'Connected. Progress and settings restored from GitHub.' : 'Connected. Progress and settings will sync automatically.');
+    if (changed) afterRemoteChange();
+  } catch (e) {
+    sync.disconnect();
+    toast(`Could not connect: ${e.message}`, 6000);
+  } finally {
+    $('sync-connect').disabled = false;
+    renderSyncSettings();
+  }
+};
+$('sync-now').onclick = async () => {
+  try {
+    const changed = await sync.pull();
+    await sync.pushNow();
+    if (changed) afterRemoteChange();
+    toast('Synced.');
+  } catch (e) {
+    toast(`Sync failed: ${e.message}`, 5000);
+  }
+  renderSyncSettings();
+};
+$('sync-disconnect').onclick = () => {
+  if (!confirm('Stop syncing on this device? Your data stays in the gist on GitHub.')) return;
+  sync.disconnect();
+  renderSyncSettings();
+  renderSyncWarning();
+};
+
 // ---------------------------------------------------------------- startup
 
 async function start() {
   await renderLibrary();
+  // Pull from GitHub first (restores progress/settings after the browser cleared data).
+  if (sync.isEnabled()) {
+    sync.pull().then((changed) => {
+      if (changed) afterRemoteChange();
+      sync.markDirty();
+    }).catch((e) => console.warn('Sync pull failed', e));
+  }
   // Voice lists cached by older versions lack native names: refresh quietly.
   if (hasCredentials() && state.voices?.length && !('localName' in state.voices[0])) {
     fetchVoices(getAzureKey(), getSettings().region).then((v) => {
