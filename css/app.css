@@ -13,8 +13,7 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   color-scheme: light dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
     --bg: #161616;
     --fg: #e8e6e3;
     --muted: #9a9893;
@@ -25,8 +24,9 @@
     --hl: #4a3f12;
     --hl-line: #b8962a;
     --danger: #ff8a80;
-  }
+    color-scheme: dark;
 }
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
@@ -71,6 +71,9 @@ button, input, select { font: inherit; color: inherit; }
 .btn.small { min-height: 32px; padding: 4px 10px; font-size: 0.9em; }
 .btn.icon { min-width: 44px; padding: 6px 10px; font-size: 1.15em; }
 .ico { width: 22px; height: 22px; display: block; flex: none; }
+.ico-sun { display: none; }
+:root[data-theme="dark"] .ico-moon { display: none; }
+:root[data-theme="dark"] .ico-sun { display: block; }
 .ico-text { font-size: 18px; font-weight: 600; line-height: 22px; letter-spacing: -0.02em; }
 .play .ico { width: 26px; height: 26px; }
 .play .ico-pause, .play.is-playing .ico-play { display: none; }
@@ -93,9 +96,16 @@ button, input, select { font: inherit; color: inherit; }
 /* ---------- library ---------- */
 .notice { margin: 12px; padding: 10px 12px; border-radius: 10px; background: var(--hl); }
 .book-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
-.book {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer;
+.book { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
+.book-row {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  background: var(--bg); position: relative; z-index: 1;
+  touch-action: pan-y; transition: transform 0.2s ease-out; will-change: transform; cursor: pointer;
+}
+.book-row.dragging { transition: none; }
+.book-del {
+  position: absolute; top: 0; right: 0; bottom: 0; width: 88px; border: 0;
+  background: #d93a30; color: #fff; font-weight: 600; font-size: 0.95em;
 }
 .book-main { flex: 1; min-width: 0; }
 .book-title { font-weight: 600; }

@@ -36,6 +36,7 @@ const DEFAULTS = {
   autoScroll: true,
   wakeLock: false,
   fontSize: 19,
+  theme: 'auto',    // auto | light | dark
 };
 
 let current = load();

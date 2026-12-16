@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=14';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=14';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=14';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=14';
-import { normalizeLang, hash } from './text.js?v=14';
-import { Player } from './player.js?v=14';
-import { ReaderView } from './reader.js?v=14';
+import * as db from './db.js?v=15';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=15';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=15';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=15';
+import { normalizeLang, hash, langName } from './text.js?v=15';
+import { Player } from './player.js?v=15';
+import { ReaderView } from './reader.js?v=15';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -266,20 +266,22 @@ async function renderLibrary() {
     const li = document.createElement('li');
     li.className = 'book';
     li.innerHTML = `
-      <div class="book-main">
-        <div class="book-title ellipsis"></div>
-        <div class="book-sub ellipsis"><span class="badge"></span><span class="author"></span></div>
-        <div class="bar-mini"><div></div></div>
-      </div>
-      <button class="btn small danger" aria-label="Delete">Delete</button>`;
+      <button class="book-del" type="button" tabindex="-1">Delete</button>
+      <div class="book-row">
+        <div class="book-main">
+          <div class="book-title ellipsis"></div>
+          <div class="book-sub ellipsis"><span class="badge"></span><span class="author"></span></div>
+          <div class="bar-mini"><div></div></div>
+        </div>
+      </div>`;
     li.querySelector('.book-title').textContent = b.title;
-    li.querySelector('.badge').textContent = `${b.format.toUpperCase()} · ${normalizeLang(b.lang).locale}`;
+    li.querySelector('.badge').textContent = `${b.format.toUpperCase()} · ${langName(b.lang)}`;
     li.querySelector('.author').textContent = [b.author, p ? `${p.pct.toFixed(0)}%` : 'Not started'].filter(Boolean).join(' · ');
     li.querySelector('.bar-mini > div').style.width = `${p?.pct || 0}%`;
-    li.onclick = () => openBook(b.id);
-    li.querySelector('button').onclick = async (e) => {
+    bindSwipe(li, () => openBook(b.id));
+    li.querySelector('.book-del').onclick = async (e) => {
       e.stopPropagation();
-      if (!confirm(`Delete "${b.title}" and its saved audio?`)) return;
+      if (!confirm(`Delete "${b.title}" and its saved audio?`)) { closeSwipe(); return; }
       await db.deleteBook(b.id);
       renderLibrary();
     };
@@ -288,6 +290,55 @@ async function renderLibrary() {
   $('library-empty').hidden = books.length > 0;
   $('setup-hint').hidden = hasCredentials();
 }
+
+// Swipe left on a book to reveal Delete. Only one row is open at a time.
+const SWIPE_W = 88;
+let openRow = null;
+function closeSwipe() {
+  if (openRow) openRow.style.transform = '';
+  openRow = null;
+}
+function bindSwipe(li, onTap) {
+  const row = li.querySelector('.book-row');
+  let x0 = 0, y0 = 0, base = 0, dx = 0, mode = null, id = null;
+  row.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; dx = 0; mode = null;
+    base = openRow === row ? -SWIPE_W : 0;
+  });
+  row.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    const mx = e.clientX - x0, my = e.clientY - y0;
+    if (!mode) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      mode = Math.abs(mx) > Math.abs(my) ? 'h' : 'v'; // vertical = list scroll
+      if (mode === 'h') { row.setPointerCapture(id); row.classList.add('dragging'); if (openRow && openRow !== row) closeSwipe(); }
+    }
+    if (mode !== 'h') return;
+    dx = mx;
+    row.style.transform = `translateX(${Math.max(-SWIPE_W - 20, Math.min(0, base + dx))}px)`;
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = null;
+    row.classList.remove('dragging');
+    if (mode === 'h') {
+      const open = base + dx < -SWIPE_W / 2;
+      row.style.transform = open ? `translateX(${-SWIPE_W}px)` : '';
+      openRow = open ? row : null;
+    }
+  };
+  row.addEventListener('pointerup', end);
+  row.addEventListener('pointercancel', end);
+  row.addEventListener('click', () => {
+    if (mode === 'h') return;           // end of a swipe, not a tap
+    if (openRow) { closeSwipe(); return; } // a tap closes an open row first
+    onTap();
+  });
+}
+document.addEventListener('pointerdown', (e) => {
+  if (openRow && !openRow.parentElement.contains(e.target)) closeSwipe();
+});
 
 $('file-input').onchange = async (e) => {
   const files = Array.from(e.target.files || []);
@@ -347,6 +398,7 @@ function openSettings() {
   $('set-autoscroll').checked = s.autoScroll;
   $('set-wakelock').checked = s.wakeLock;
   $('set-font').value = s.fontSize;
+  $('set-theme').value = s.theme || 'auto';
   $('set-cache').value = s.cacheMB;
   $('key-status').textContent = state.voices ? `${state.voices.length} voices loaded.` : '';
   showRateLabels();
@@ -449,10 +501,22 @@ $('clear-cache').onclick = async () => {
   toast('Audio cache cleared.');
 };
 
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(theme) {
+  const t = theme === 'auto' || !theme ? (darkQuery.matches ? 'dark' : 'light') : theme;
+  document.documentElement.dataset.theme = t;
+}
+darkQuery.addEventListener?.('change', () => applyTheme(getSettings().theme));
 function applyVisualSettings(s) {
   document.documentElement.style.setProperty('--font-size', `${s.fontSize}px`);
   reader.autoScroll = s.autoScroll;
+  applyTheme(s.theme);
 }
+// One tap in the reader: switch between day and night (overrides "auto").
+$('theme-toggle').onclick = () => {
+  updateSettings({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' });
+};
+$('set-theme').onchange = () => updateSettings({ theme: $('set-theme').value });
 onSettingsChange(applyVisualSettings);
 applyVisualSettings(getSettings());
 
@@ -589,7 +653,7 @@ function renderBookDialog() {
   const sel = $('book-lang');
   if (![...sel.options].some((o) => o.value === locale)) sel.add(new Option(locale, locale));
   sel.value = locale;
-  const src = b.declaredLang ? `EPUB declares "${b.declaredLang}".` : `Detected from text: ${normalizeLang(b.detectedLang).locale}.`;
+  const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
   $('book-voice').textContent = b.voice ? voiceLabel(b.voice) : `Default for language — ${voiceLabel(voiceFor({ lang: b.lang }))}`;
   $('book-voice-reset').hidden = !b.voice;

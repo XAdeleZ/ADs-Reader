@@ -30,6 +30,22 @@ export function normalizeLang(tag) {
   return { primary, locale: LOCALE_DEFAULTS[primary] || primary };
 }
 
+const LANG_NAMES = {
+  'zh-CN': '简体中文', 'zh-SG': '简体中文', 'zh-TW': '繁體中文', 'zh-HK': '繁體中文（香港）',
+  'ja-JP': '日本語', 'en-US': 'English', 'en-GB': 'English', 'en-AU': 'English',
+};
+
+/** A language's name written in that language: 简体中文, 日本語, English, 한국어… */
+export function langName(tag) {
+  const { locale } = normalizeLang(tag);
+  if (LANG_NAMES[locale]) return LANG_NAMES[locale];
+  try {
+    const name = new Intl.DisplayNames([locale], { type: 'language' }).of(locale.split('-')[0]);
+    if (name) return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
+  } catch { /* unsupported */ }
+  return locale;
+}
+
 /** Guess the language of a text sample: kana -> ja, Han -> zh, else en. */
 export function detectLang(sample) {
   const kana = (sample.match(RE_KANA) || []).length;
