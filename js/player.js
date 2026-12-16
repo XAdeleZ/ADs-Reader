@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=19';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=19';
-import { estimateSeconds, hash } from './text.js?v=19';
+import * as db from './db.js?v=20';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=20';
+import { estimateSeconds, hash } from './text.js?v=20';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -200,27 +200,6 @@ export class Player extends EventTarget {
       }
     }
     return this.playFrom(ch, s);
-  }
-
-  /** Jump by whole segments. */
-  skipSegment(n) {
-    if (!this.pos) return;
-    const params = this._params();
-    let { ch, s } = this.pos;
-    let seg = this._segmentAt(ch, s, params);
-    if (n < 0) {
-      // Restart current segment if we're more than a few seconds in.
-      if (this.current && this.audio.currentTime > 4 && s > seg.start) return this.playFrom(ch, seg.start);
-      if (seg.start > 0) return this.playFrom(ch, this._segmentAt(ch, seg.start - 1, params).start);
-      if (ch > 0) {
-        const prevCh = ch - 1;
-        const last = this.sentences[prevCh].length - 1;
-        return this.playFrom(prevCh, this._segmentAt(prevCh, Math.max(0, last), params).start);
-      }
-      return this.playFrom(ch, 0);
-    }
-    const next = this._nextPlan({ ch, start: seg.start, end: seg.end }, params);
-    if (next) return this.playFrom(next.ch, next.start);
   }
 
   /** Voice / rate / pitch changed: drop prefetched audio and restart if playing. */
@@ -587,8 +566,10 @@ export class Player extends EventTarget {
     set('play', () => this.toggle());
     set('pause', () => this.pause());
     set('stop', () => this.pause());
-    set('previoustrack', () => this.skipSegment(-1));
-    set('nexttrack', () => this.skipSegment(1));
+    // Chapter switching needs the reader view, so main.js handles it.
+    const chapter = (n) => this.dispatchEvent(new CustomEvent('skipchapter', { detail: n }));
+    set('previoustrack', () => chapter(-1));
+    set('nexttrack', () => chapter(1));
     set('seekbackward', () => this.skipSentence(-1));
     set('seekforward', () => this.skipSentence(1));
   }

@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=19';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=19';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=19';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=19';
-import { normalizeLang, hash, langName } from './text.js?v=19';
-import { Player } from './player.js?v=19';
-import * as covers from './covers.js?v=19';
-import * as sync from './sync.js?v=19';
-import { ReaderView } from './reader.js?v=19';
+import * as db from './db.js?v=20';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=20';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=20';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=20';
+import { normalizeLang, hash, langName } from './text.js?v=20';
+import { Player } from './player.js?v=20';
+import * as covers from './covers.js?v=20';
+import * as sync from './sync.js?v=20';
+import { ReaderView } from './reader.js?v=20';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -158,8 +158,10 @@ $('play').onclick = () => {
 };
 $('sent-prev').onclick = () => { player.unlock(); ensurePos(); player.skipSentence(-1); };
 $('sent-next').onclick = () => { player.unlock(); ensurePos(); player.skipSentence(1); };
-$('seg-prev').onclick = () => { player.unlock(); ensurePos(); player.skipSegment(-1); };
-$('seg-next').onclick = () => { player.unlock(); ensurePos(); player.skipSegment(1); };
+$('ch-prev').onclick = () => { player.unlock(); skipChapter(-1); };
+$('ch-next').onclick = () => { player.unlock(); skipChapter(1); };
+// Lock screen / headphone previous & next track also switch chapters.
+player.addEventListener('skipchapter', (e) => skipChapter(e.detail));
 function ensurePos() { if (!player.pos) player.pos = { ...state.pos }; }
 
 // ---------------------------------------------------------------- reader view
@@ -170,11 +172,12 @@ function showChapter(ch) {
   state.ch = ch;
   reader.render(c, ch, normalizeLang(state.book.lang).locale);
   $('reader-chapter').textContent = c.title;
-  $('prev-chapter').disabled = ch === 0;
-  $('next-chapter').disabled = ch >= state.content.chapters.length - 1;
+  $('ch-prev').disabled = ch === 0;
+  $('ch-next').disabled = ch >= state.content.chapters.length - 1;
 }
 
 function goChapter(ch) {
+  if (!state.content?.chapters[ch]) return;
   showChapter(ch);
   state.pos = { ch, s: 0 };
   reader.highlight(0, { scroll: false });
@@ -183,8 +186,11 @@ function goChapter(ch) {
   if (player.isPlaying) player.playFrom(ch, 0);
   else player.pos = { ch, s: 0 };
 }
-$('prev-chapter').onclick = () => { player.unlock(); goChapter(state.ch - 1); };
-$('next-chapter').onclick = () => { player.unlock(); goChapter(state.ch + 1); };
+/** Move from the chapter being read (or played) by n chapters. */
+function skipChapter(n) {
+  if (!state.book) return;
+  goChapter((player.isPlaying ? state.pos.ch : state.ch) + n);
+}
 
 function bookPercent(book, pos) {
   if (!book?.chapterCounts) return 0;

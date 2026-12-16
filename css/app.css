@@ -141,7 +141,6 @@ button, input, select { font: inherit; color: inherit; }
 .s { cursor: pointer; border-radius: 3px; -webkit-tap-highlight-color: transparent; }
 .s.cur { background: var(--hl); box-shadow: 0 0 0 2px var(--hl); animation: hl-in 0.15s ease-out; }
 @keyframes hl-in { from { background-color: transparent; box-shadow: 0 0 0 2px transparent; } }
-.chapter-nav { display: flex; justify-content: space-between; gap: 8px; max-width: 42em; margin: 24px auto 0; }
 
 .follow {
   position: absolute; left: 50%; transform: translateX(-50%);
@@ -244,5 +243,4 @@ input[type=range] { width: 100%; }
   .player-row { gap: 0; }
   .player-row .btn.play { min-width: 52px; min-height: 52px; margin: 0 4px; }
   #reader-scroll { padding-left: 14px; padding-right: 14px; }
-  .chapter-nav .btn { padding: 8px 10px; font-size: 0.9em; }
 }
