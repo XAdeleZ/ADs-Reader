@@ -5,7 +5,7 @@
 //   }
 // Sentences keep trailing whitespace so they can be rendered back verbatim.
 
-import { splitSentences, detectLang, normalizeLang } from './text.js?v=12';
+import { splitSentences, detectLang, normalizeLang } from './text.js?v=13';
 
 export const PARSER_VERSION = 1;
 

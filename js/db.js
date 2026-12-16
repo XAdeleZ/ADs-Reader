@@ -6,8 +6,7 @@
 //   progress - reading position per book              key: bookId
 //   audio    - synthesized audio cache (Blob + marks) key: key; indexes: bookId, lastUsed
 
-// Internal identifier (the app's original name). Changing it would orphan existing data.
-const DB_NAME = 'listen-reader';
+const DB_NAME = 'ads-reader';
 const DB_VERSION = 1;
 
 let dbPromise = null;

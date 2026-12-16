@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=12';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=12';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=12';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=12';
-import { normalizeLang, hash } from './text.js?v=12';
-import { Player } from './player.js?v=12';
-import { ReaderView } from './reader.js?v=12';
+import * as db from './db.js?v=13';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=13';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=13';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=13';
+import { normalizeLang, hash } from './text.js?v=13';
+import { Player } from './player.js?v=13';
+import { ReaderView } from './reader.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
@@ -29,7 +29,7 @@ const state = {
 };
 
 function loadCachedVoices() {
-  try { return JSON.parse(localStorage.getItem('lr.voices') || 'null'); } catch { return null; }
+  try { return JSON.parse(localStorage.getItem('ads.voices') || 'null'); } catch { return null; }
 }
 
 // ---------------------------------------------------------------- toast & errors
@@ -384,7 +384,7 @@ $('test-key').onclick = async () => {
   try {
     const voices = await fetchVoices(getAzureKey(), getSettings().region);
     state.voices = voices;
-    localStorage.setItem('lr.voices', JSON.stringify(voices));
+    localStorage.setItem('ads.voices', JSON.stringify(voices));
     st.textContent = `OK — ${voices.length} voices available.`;
     // Fill in sensible defaults for languages that have none yet.
     const lv = { ...getSettings().langVoices };
@@ -668,7 +668,7 @@ async function updateWakeLock() {
 $('export-backup').onclick = async () => {
   const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')]);
   const data = {
-    app: 'listen-reader', // internal id, kept so older backups stay compatible
+    app: 'ads-reader',
     version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(),
     books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, lang: b.lang, voice: b.voice, format: b.format })),
@@ -690,7 +690,7 @@ $('import-backup').onchange = async (e) => {
   if (!file) return;
   try {
     const data = JSON.parse(await file.text());
-    if (data.app !== 'listen-reader') throw new Error("Not an AD's Reader backup file.");
+    if (data.app !== 'ads-reader') throw new Error("Not an AD's Reader backup file.");
     if (data.settings) replaceSettings({ ...data.settings, region: data.settings.region || getSettings().region });
     const books = await db.getAll('books');
     const byId = new Map(books.map((b) => [b.id, b]));
@@ -743,7 +743,7 @@ async function start() {
   if (hasCredentials() && state.voices?.length && !('localName' in state.voices[0])) {
     fetchVoices(getAzureKey(), getSettings().region).then((v) => {
       state.voices = v;
-      localStorage.setItem('lr.voices', JSON.stringify(v));
+      localStorage.setItem('ads.voices', JSON.stringify(v));
     }).catch(() => {});
   }
   const m = location.hash.match(/book=([^&]+)/);
