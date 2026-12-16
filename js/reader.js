@@ -28,6 +28,8 @@ export class ReaderView {
       const span = e.target.closest?.('.s');
       if (span) this.onTap(Number(span.dataset.i));
     });
+    // A finger on the text always wins over a running scroll animation.
+    scroller.addEventListener('touchstart', () => { this._cancelAnim(); this.programmaticUntil = 0; }, { passive: true });
     const markUser = () => {
       if (Date.now() < this.programmaticUntil) return;
       this.userScrollAt = Date.now();
@@ -67,14 +69,20 @@ export class ReaderView {
     this.scroller.scrollTop = 0;
   }
 
-  highlight(s, { scroll = true, force = false } = {}) {
+  /**
+   * @param {object} o
+   * @param {boolean} o.scroll   move the sentence into view if needed
+   * @param {boolean} o.force    center it even if visible / user scrolled away
+   * @param {boolean} o.instant  jump without animation (opening a book)
+   */
+  highlight(s, { scroll = true, force = false, instant = false } = {}) {
     if (s === this.cur && !force) return;
     this.spans[this.cur]?.classList.remove('cur');
     this.cur = s;
     const span = this.spans[s];
     if (!span) return;
     span.classList.add('cur');
-    if (scroll) this.scrollToCurrent(force);
+    if (scroll) this.scrollToCurrent(force, instant);
   }
 
   /** Is auto-follow currently suspended because the user scrolled away? */
@@ -82,7 +90,7 @@ export class ReaderView {
     return Date.now() - this.userScrollAt < USER_SCROLL_GRACE_MS;
   }
 
-  scrollToCurrent(force = false) {
+  scrollToCurrent(force = false, instant = false) {
     const span = this.spans[this.cur];
     if (!span) return;
     if (document.hidden) { this.pendingScroll = true; return; }
@@ -94,11 +102,41 @@ export class ReaderView {
     const h = sr.height;
     // Only move when the sentence leaves the comfortable middle band.
     if (!force && top > h * 0.15 && r.bottom - sr.top < h * 0.75) return;
-    const target = this.scroller.scrollTop + top - h * 0.3;
-    this.programmaticUntil = Date.now() + 800;
-    this.scroller.scrollTo({ top: Math.max(0, target), behavior: force ? 'auto' : 'smooth' });
+    const max = this.scroller.scrollHeight - this.scroller.clientHeight;
+    const target = Math.max(0, Math.min(max, this.scroller.scrollTop + top - h * 0.35));
     if (force) this.userScrollAt = 0;
+    if (instant) {
+      this._cancelAnim();
+      this.programmaticUntil = Date.now() + 100;
+      this.scroller.scrollTop = target;
+    } else {
+      this._animateTo(target, force ? 420 : 600);
+    }
     this._updateFollow();
+  }
+
+  /** Ease-out scroll animation; a touch by the user cancels it. */
+  _animateTo(target, duration) {
+    this._cancelAnim();
+    const el = this.scroller;
+    const from = el.scrollTop;
+    const dist = target - from;
+    if (Math.abs(dist) < 2) return;
+    const t0 = performance.now();
+    this.programmaticUntil = Date.now() + duration + 100;
+    const ease = (t) => 1 - Math.pow(1 - t, 3);
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / duration);
+      el.scrollTop = from + dist * ease(t);
+      if (t < 1) this._anim = requestAnimationFrame(step);
+      else this._anim = 0;
+    };
+    this._anim = requestAnimationFrame(step);
+  }
+
+  _cancelAnim() {
+    if (this._anim) cancelAnimationFrame(this._anim);
+    this._anim = 0;
   }
 
   _updateFollow() {

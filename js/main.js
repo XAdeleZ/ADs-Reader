@@ -1,12 +1,12 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=8';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=8';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=8';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=8';
-import { normalizeLang, hash } from './text.js?v=8';
-import { Player } from './player.js?v=8';
-import { ReaderView } from './reader.js?v=8';
+import * as db from './db.js?v=10';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=10';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=10';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=10';
+import { normalizeLang, hash } from './text.js?v=10';
+import { Player } from './player.js?v=10';
+import { ReaderView } from './reader.js?v=10';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
@@ -116,7 +116,7 @@ player.addEventListener('state', (e) => {
   const { state: st, error } = e.detail;
   const play = $('play');
   const active = st === 'playing' || st === 'loading';
-  play.textContent = active ? '❚❚' : '▶︎';
+  play.classList.toggle('is-playing', active);
   play.setAttribute('aria-label', active ? 'Pause' : 'Play');
   $('player-state').textContent = {
     idle: '', paused: 'Paused', playing: 'Playing', loading: 'Synthesizing…', error: 'Stopped',
@@ -236,7 +236,7 @@ async function openBook(id) {
   $('reader-book').textContent = book.title;
   hideStatus();
   showChapter(pos.ch);
-  reader.highlight(pos.s, { force: true });
+  reader.highlight(pos.s, { force: true, instant: true });
   updateProgress();
   if (!hasCredentials()) showStatus('Add your Azure key and region in Settings to start listening.', { settings: true });
   history.replaceState(null, '', `#book=${encodeURIComponent(id)}`);
@@ -615,7 +615,7 @@ $('book-lang').onchange = async () => {
   state.pos = { ch: state.ch, s: 0 };
   player.pos = { ...state.pos };
   showChapter(state.ch);
-  reader.highlight(0, { force: true });
+  reader.highlight(0, { force: true, instant: true });
   saveProgressNow();
   renderBookDialog();
   if (wasPlaying) player.playFrom(state.pos.ch, 0);

@@ -70,6 +70,12 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .btn.small { min-height: 32px; padding: 4px 10px; font-size: 0.9em; }
 .btn.icon { min-width: 44px; padding: 6px 10px; font-size: 1.15em; }
+.ico { width: 22px; height: 22px; display: block; flex: none; }
+.ico-text { font-size: 18px; font-weight: 600; line-height: 22px; letter-spacing: -0.02em; }
+.play .ico { width: 26px; height: 26px; }
+.play .ico-pause, .play.is-playing .ico-play { display: none; }
+.play.is-playing .ico-pause { display: block; }
+.player-row .btn:not(.play) .ico { width: 24px; height: 24px; }
 .btn.danger { color: var(--danger); }
 .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
 
@@ -126,6 +132,7 @@ button, input, select { font: inherit; color: inherit; }
   bottom: calc(120px + var(--safe-b)); z-index: 5;
   border: 0; border-radius: 20px; padding: 8px 16px;
   background: var(--accent); color: var(--accent-fg); box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+  white-space: nowrap; font-size: 0.9em; max-width: calc(100% - 24px);
 }
 #reader-view { position: relative; }
 
