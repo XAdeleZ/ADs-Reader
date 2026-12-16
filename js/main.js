@@ -472,6 +472,8 @@ async function refreshStorageInfo() {
 
 let pickerOpts = null;
 const previewAudio = new Audio();
+let previewToken = 0;
+let previewUrl = null;
 
 function openVoicePicker(opts) {
   if (!state.voices?.length) {
@@ -496,13 +498,15 @@ function renderVoiceList() {
   const multi = $('voice-multi').checked;
   const list = $('voice-list');
   list.replaceChildren();
+  const native = (v) => !lang || v.locale.startsWith(lang + '-');
   const shown = state.voices.filter((v) => {
-    // Multilingual voices are listed under every language they can speak.
-    if (lang && !v.locale.startsWith(lang + '-') && !(v.multilingual && v.secondary.some((l) => l.startsWith(lang + '-')))) return false;
-    if (multi && !v.multilingual) return false;
+    // By default only voices whose own locale is this language. Multilingual
+    // voices from other locales are opt-in (there are a lot of them).
+    if (!native(v) && !(multi && v.multilingual)) return false;
     if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName}`.toLowerCase().includes(q)) return false;
     return true;
-  }).sort((a, b) => (b.multilingual - a.multilingual) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+  }).sort((a, b) => (native(b) - native(a)) || (b.multilingual - a.multilingual)
+    || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
   for (const v of shown.slice(0, 400)) {
     const li = document.createElement('li');
     if (v.name === pickerOpts?.selected) li.classList.add('selected');
@@ -522,25 +526,31 @@ function renderVoiceList() {
 $('voice-lang').onchange = renderVoiceList;
 $('voice-search').oninput = renderVoiceList;
 $('voice-multi').onchange = renderVoiceList;
-$('voice-dialog').addEventListener('close', () => { previewAudio.pause(); });
+$('voice-dialog').addEventListener('close', () => { previewToken++; previewAudio.pause(); });
 
 async function preview(v, btn) {
   const lang = $('voice-lang').value || v.locale.split('-')[0];
   const prim = SAMPLE_TEXT[lang] ? lang : (SAMPLE_TEXT[v.locale.split('-')[0]] ? v.locale.split('-')[0] : 'en');
   const locale = v.multilingual && lang ? (state.voices.find((x) => x.locale.startsWith(lang + '-'))?.locale || v.locale) : v.locale;
+  const token = ++previewToken;
   btn.disabled = true;
   btn.textContent = '…';
-  // Unlock the preview element inside the tap.
+  // Stop whatever preview is playing, then unlock the element inside the tap
+  // with silence (calling play() on the old src would replay the last voice).
+  previewAudio.pause();
+  if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+  previewAudio.src = player.silentUrl;
   previewAudio.play().catch(() => {});
   try {
     const s = getSettings();
     const blob = await previewVoice({ key: getAzureKey(), region: s.region, voice: v.name, locale, rate: s.rate, pitch: s.pitch, text: SAMPLE_TEXT[prim] });
-    if (previewAudio.src) URL.revokeObjectURL(previewAudio.src);
-    previewAudio.src = URL.createObjectURL(blob);
+    if (token !== previewToken) return; // a newer preview was requested meanwhile
+    previewUrl = URL.createObjectURL(blob);
+    previewAudio.src = previewUrl;
     if (player.state === 'playing') player.pause();
     await previewAudio.play();
   } catch (e) {
-    toast(`Preview failed: ${e.message}`, 5000);
+    if (token === previewToken && e?.name !== 'AbortError') toast(`Preview failed: ${e.message}`, 5000);
   } finally {
     btn.disabled = false;
     btn.textContent = '▶︎';
