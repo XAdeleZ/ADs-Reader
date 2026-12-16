@@ -1,13 +1,13 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=17';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=17';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=17';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=17';
-import { normalizeLang, hash, langName } from './text.js?v=17';
-import { Player } from './player.js?v=17';
-import * as sync from './sync.js?v=17';
-import { ReaderView } from './reader.js?v=17';
+import * as db from './db.js?v=18';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=18';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=18';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=18';
+import { normalizeLang, hash, langName } from './text.js?v=18';
+import { Player } from './player.js?v=18';
+import * as sync from './sync.js?v=18';
+import { ReaderView } from './reader.js?v=18';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -815,6 +815,31 @@ function resetPageScroll() {
   if (document.body.scrollTop) document.body.scrollTop = 0;
 }
 window.addEventListener('scroll', resetPageScroll, { passive: true });
+
+// iOS rubber-bands the whole page when you drag something that can't scroll
+// (top bar, player bar, an empty shelf) — that drags the header off screen.
+// Only let a drag through inside real scroll areas, and only if that area can
+// actually move in the drag direction; sliders/inputs keep working.
+const SCROLLERS = '#reader-scroll, .book-list, dialog[open]';
+let touchY = 0;
+document.addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY || 0; }, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (e.touches.length > 1) return; // pinch zoom
+  const t = e.target;
+  if (t.closest?.('input, select, textarea')) return;
+  const box = t.closest?.(SCROLLERS);
+  if (!box) { e.preventDefault(); return; }
+  // Inside a dialog, the scrolling element is the dialog itself.
+  const dy = (e.touches[0]?.clientY || 0) - touchY;
+  const atTop = box.scrollTop <= 0;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+  const cantScroll = box.scrollHeight <= box.clientHeight + 1;
+  if (cantScroll || (atTop && dy > 0) || (atBottom && dy < 0)) {
+    // Horizontal swipes on shelf rows must still reach the swipe handler.
+    if (t.closest?.('.book-row') && Math.abs(dy) < 10) return;
+    e.preventDefault();
+  }
+}, { passive: false });
 document.addEventListener('focusout', () => setTimeout(resetPageScroll, 150));
 window.visualViewport?.addEventListener('resize', () => setTimeout(resetPageScroll, 150));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resetPageScroll(); });

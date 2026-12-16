@@ -95,7 +95,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- library ---------- */
 .notice { margin: 12px; padding: 10px 12px; border-radius: 10px; background: var(--hl); }
-.book-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; -webkit-overflow-scrolling: touch; }
+.book-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; min-height: 0; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .book { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }
 .book-row {
   display: flex; align-items: center; gap: 10px; padding: 12px 14px;
@@ -117,7 +117,7 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ---------- reader ---------- */
 #reader-scroll {
-  flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   padding: 0 max(16px, env(safe-area-inset-left)) 40px max(16px, env(safe-area-inset-right));
   position: relative;
 }
