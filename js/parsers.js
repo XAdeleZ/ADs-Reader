@@ -1,0 +1,320 @@
+// Book parsers. Both produce the same structure:
+//   {
+//     meta:    { title, author, lang (tag or ''), format },
+//     chapters: [{ title, blocks: [{ t: 'h'|'p', s: [sentence, ...] }] }]
+//   }
+// Sentences keep trailing whitespace so they can be rendered back verbatim.
+
+import { splitSentences, detectLang, normalizeLang } from './text.js';
+
+export const PARSER_VERSION = 1;
+
+// ---------------------------------------------------------------- helpers
+
+function sampleText(rawBlocks, n = 4000) {
+  let s = '';
+  for (const b of rawBlocks) {
+    s += b.text;
+    if (s.length > n) break;
+  }
+  return s;
+}
+
+/** Turn raw { t, text } blocks into sentence blocks. */
+function sentenceBlocks(rawBlocks, locale) {
+  const out = [];
+  for (const b of rawBlocks) {
+    const text = b.text
+      .replace(/[ \t\u00a0\u3000]+/g, (m) => (m.includes('\u3000') ? '' : ' '))
+      // Source line breaks inside CJK text become spaces above; drop them between CJK characters.
+      .replace(/([\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]) (?=[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef])/g, '$1')
+      .trim();
+    if (!text) continue;
+    const s = splitSentences(text, locale);
+    if (s.length) out.push({ t: b.t, s });
+  }
+  return out;
+}
+
+function resolveLang(declared, rawChapters) {
+  if (declared) return normalizeLang(declared).locale;
+  const all = rawChapters.flatMap((c) => c.raw);
+  return normalizeLang(detectLang(sampleText(all, 8000))).locale;
+}
+
+// ---------------------------------------------------------------- EPUB
+
+const BLOCK_TAGS = new Set([
+  'p', 'div', 'section', 'article', 'aside', 'header', 'footer', 'main', 'nav',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'ul', 'ol', 'dl', 'dt', 'dd',
+  'blockquote', 'pre', 'table', 'tr', 'td', 'th', 'caption', 'figure', 'figcaption',
+  'hr', 'address', 'center',
+]);
+const SKIP_TAGS = new Set(['script', 'style', 'head', 'rt', 'rp', 'svg', 'math', 'noscript', 'template', 'iframe', 'object']);
+
+/** Walk an XHTML body and collect text blocks. Ruby annotations (rt/rp) are dropped. */
+function extractBlocks(body) {
+  const blocks = [];
+  let buf = '';
+  let bufTag = 'p';
+  const flush = () => {
+    if (buf.trim()) blocks.push({ t: bufTag, text: buf });
+    buf = '';
+    bufTag = 'p';
+  };
+  const walk = (node, headingCtx) => {
+    for (let n = node.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3) {
+        // Collapse source whitespace/newlines like HTML would.
+        buf += n.nodeValue.replace(/[\r\n\t]+/g, ' ');
+        if (headingCtx) bufTag = 'h';
+        continue;
+      }
+      if (n.nodeType !== 1) continue;
+      const tag = (n.localName || n.nodeName).toLowerCase();
+      if (SKIP_TAGS.has(tag)) continue;
+      if (tag === 'br') { flush(); continue; }
+      if (tag === 'img' || tag === 'image') continue;
+      if (BLOCK_TAGS.has(tag)) {
+        flush();
+        const isHeading = /^h[1-6]$/.test(tag);
+        walk(n, headingCtx || isHeading);
+        flush();
+      } else {
+        walk(n, headingCtx);
+      }
+    }
+  };
+  walk(body, false);
+  flush();
+  return blocks;
+}
+
+function parseXml(text, type) {
+  const doc = new DOMParser().parseFromString(text, type);
+  if (doc.getElementsByTagName('parsererror').length) return null;
+  return doc;
+}
+
+function parseXhtml(text) {
+  return parseXml(text, 'application/xhtml+xml') || new DOMParser().parseFromString(text, 'text/html');
+}
+
+function byLocalName(root, name) {
+  return Array.from(root.getElementsByTagNameNS('*', name));
+}
+
+function resolvePath(base, rel) {
+  // base: directory path inside zip ('' or 'OEBPS/'); rel may contain ../ and #fragments.
+  const clean = decodeURIComponent(rel.split('#')[0]);
+  const parts = (base + clean).split('/');
+  const out = [];
+  for (const p of parts) {
+    if (p === '..') out.pop();
+    else if (p !== '.' && p !== '') out.push(p);
+  }
+  return out.join('/');
+}
+
+function dirOf(path) {
+  const i = path.lastIndexOf('/');
+  return i >= 0 ? path.slice(0, i + 1) : '';
+}
+
+function zipFile(zip, path) {
+  return zip.file(path) || zip.file(Object.keys(zip.files).find((k) => k.toLowerCase() === path.toLowerCase()) || '\0');
+}
+
+/** Map of content path -> TOC title, from EPUB3 nav or EPUB2 NCX. */
+async function readToc(zip, opfDir, manifest, opf) {
+  const titles = new Map();
+  const navItem = manifest.find((m) => (m.properties || '').split(/\s+/).includes('nav'));
+  if (navItem) {
+    const f = zipFile(zip, resolvePath(opfDir, navItem.href));
+    if (f) {
+      const doc = parseXhtml(await f.async('string'));
+      const navDir = dirOf(resolvePath(opfDir, navItem.href));
+      const navs = byLocalName(doc, 'nav');
+      const toc = navs.find((n) => (n.getAttribute('epub:type') || n.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '').includes('toc')) || navs[0];
+      if (toc) {
+        for (const a of byLocalName(toc, 'a')) {
+          const href = a.getAttribute('href');
+          if (!href) continue;
+          const p = resolvePath(navDir, href);
+          if (!titles.has(p)) titles.set(p, a.textContent.trim().replace(/\s+/g, ' '));
+        }
+      }
+    }
+  }
+  if (!titles.size) {
+    const tocId = opf.getElementsByTagNameNS('*', 'spine')[0]?.getAttribute('toc');
+    const ncxItem = manifest.find((m) => m.id === tocId) || manifest.find((m) => m.type === 'application/x-dtbncx+xml');
+    if (ncxItem) {
+      const f = zipFile(zip, resolvePath(opfDir, ncxItem.href));
+      if (f) {
+        const doc = parseXml(await f.async('string'), 'application/xml');
+        const ncxDir = dirOf(resolvePath(opfDir, ncxItem.href));
+        if (doc) {
+          for (const np of byLocalName(doc, 'navPoint')) {
+            const label = byLocalName(np, 'text')[0]?.textContent.trim();
+            const src = byLocalName(np, 'content')[0]?.getAttribute('src');
+            if (label && src) {
+              const p = resolvePath(ncxDir, src);
+              if (!titles.has(p)) titles.set(p, label);
+            }
+          }
+        }
+      }
+    }
+  }
+  return titles;
+}
+
+export async function parseEpub(file, onProgress = () => {}) {
+  if (!window.JSZip) throw new Error('JSZip failed to load.');
+  let zip;
+  try {
+    zip = await window.JSZip.loadAsync(file);
+  } catch (e) {
+    throw new Error('This file is not a valid EPUB (zip) archive.');
+  }
+  const container = zipFile(zip, 'META-INF/container.xml');
+  if (!container) throw new Error('EPUB is missing META-INF/container.xml.');
+  const cdoc = parseXml(await container.async('string'), 'application/xml');
+  const opfPath = cdoc && byLocalName(cdoc, 'rootfile')[0]?.getAttribute('full-path');
+  if (!opfPath) throw new Error('EPUB container does not point to a package file.');
+  const opfFile = zipFile(zip, opfPath);
+  if (!opfFile) throw new Error(`EPUB package file not found: ${opfPath}`);
+  const opf = parseXml(await opfFile.async('string'), 'application/xml');
+  if (!opf) throw new Error('EPUB package file is not valid XML.');
+  const opfDir = dirOf(opfPath);
+
+  const dc = (name) => byLocalName(opf, name)[0]?.textContent.trim() || '';
+  const title = dc('title') || file.name.replace(/\.epub$/i, '');
+  const author = dc('creator');
+  const declaredLang = dc('language');
+
+  const manifest = byLocalName(opf, 'item').map((el) => ({
+    id: el.getAttribute('id'),
+    href: el.getAttribute('href'),
+    type: el.getAttribute('media-type'),
+    properties: el.getAttribute('properties'),
+  }));
+  const byId = new Map(manifest.map((m) => [m.id, m]));
+  const spine = byLocalName(opf, 'itemref')
+    .filter((el) => el.getAttribute('linear') !== 'no')
+    .map((el) => byId.get(el.getAttribute('idref')))
+    .filter((m) => m && /html|xml/.test(m.type || 'html'));
+
+  const toc = await readToc(zip, opfDir, manifest, opf);
+
+  const raw = [];
+  for (let i = 0; i < spine.length; i++) {
+    onProgress(i / spine.length);
+    const path = resolvePath(opfDir, spine[i].href);
+    const f = zipFile(zip, path);
+    if (!f) continue;
+    const doc = parseXhtml(await f.async('string'));
+    const body = doc.body || doc.getElementsByTagNameNS('*', 'body')[0] || doc.documentElement;
+    const blocks = extractBlocks(body);
+    if (!blocks.length) continue;
+    const heading = blocks.find((b) => b.t === 'h');
+    raw.push({ title: toc.get(path) || heading?.text.trim() || '', raw: blocks });
+  }
+  if (!raw.length) throw new Error('No readable text found in this EPUB (it may be image-only).');
+
+  const lang = resolveLang(declaredLang, raw);
+  const chapters = raw.map((c, i) => ({
+    title: c.title || `Section ${i + 1}`,
+    blocks: sentenceBlocks(c.raw, lang),
+  })).filter((c) => c.blocks.length);
+
+  return { meta: { title, author, lang, declaredLang, format: 'epub' }, chapters };
+}
+
+// ---------------------------------------------------------------- TXT
+
+function decodeText(buf) {
+  const bytes = new Uint8Array(buf);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch { /* not UTF-8 */ }
+  // Legacy CJK encodings: pick the decoding with the fewest replacement chars
+  // and the most common-character hits.
+  let best = null;
+  for (const enc of ['gb18030', 'shift_jis', 'big5', 'euc-jp', 'euc-kr']) {
+    let text;
+    try { text = new TextDecoder(enc).decode(bytes); } catch { continue; }
+    const bad = (text.match(/\ufffd/g) || []).length;
+    const good = (text.match(/[的是了不在人有我这他。，、のはがをにでとた「」]/g) || []).length;
+    const score = good - bad * 20;
+    if (!best || score > best.score) best = { text, score };
+  }
+  return best ? best.text : new TextDecoder('utf-8').decode(bytes);
+}
+
+const RE_TXT_HEADING = /^\s*(第\s*[0-9０-９一二三四五六七八九十百千零〇两]+\s*[章节節回卷部篇话話幕]|(chapter|part|book)\s+([0-9]+|[ivxlc]+|[a-z]+)\b|序章|序言|序|楔子|前言|引子|尾声|尾聲|后记|後記|终章|終章|番外|プロローグ|エピローグ|あとがき)/i;
+
+export async function parseTxt(file) {
+  const text = decodeText(await file.arrayBuffer()).replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+
+  // Find chapter headings: short lines matching the pattern.
+  const headingIdx = [];
+  lines.forEach((l, i) => {
+    const t = l.trim();
+    if (t && t.length <= 40 && RE_TXT_HEADING.test(t)) headingIdx.push(i);
+  });
+
+  const rawChapters = [];
+  const toBlocks = (ls) => ls.map((l) => l.trim()).filter(Boolean).map((l) => ({ t: 'p', text: l }));
+  if (headingIdx.length >= 2) {
+    const pre = toBlocks(lines.slice(0, headingIdx[0]));
+    if (pre.length) rawChapters.push({ title: 'Beginning', raw: pre });
+    headingIdx.forEach((start, k) => {
+      const end = k + 1 < headingIdx.length ? headingIdx[k + 1] : lines.length;
+      const blocks = toBlocks(lines.slice(start + 1, end));
+      const title = lines[start].trim();
+      rawChapters.push({ title, raw: [{ t: 'h', text: title }, ...blocks] });
+    });
+  } else {
+    // No headings: cut into parts of roughly 15k characters at paragraph boundaries.
+    const paras = toBlocks(lines);
+    let cur = [];
+    let len = 0;
+    for (const p of paras) {
+      cur.push(p);
+      len += p.text.length;
+      if (len > 15000) {
+        rawChapters.push({ title: `Part ${rawChapters.length + 1}`, raw: cur });
+        cur = [];
+        len = 0;
+      }
+    }
+    if (cur.length) rawChapters.push({ title: `Part ${rawChapters.length + 1}`, raw: cur });
+  }
+  if (!rawChapters.length) throw new Error('This text file is empty.');
+
+  const lang = resolveLang('', rawChapters);
+  const chapters = rawChapters.map((c) => ({ title: c.title, blocks: sentenceBlocks(c.raw, lang) }))
+    .filter((c) => c.blocks.length);
+  const title = file.name.replace(/\.txt$/i, '');
+  return { meta: { title, author: '', lang, declaredLang: '', format: 'txt' }, chapters };
+}
+
+/** Re-split all chapters with a different language (when the user changes it). */
+export function resplit(chapters, locale) {
+  return chapters.map((c) => ({
+    title: c.title,
+    blocks: c.blocks.map((b) => ({ t: b.t, s: splitSentences(b.s.join(''), locale) })),
+  }));
+}
+
+export async function parseFile(file, onProgress) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.epub')) return parseEpub(file, onProgress);
+  if (name.endsWith('.txt') || file.type.startsWith('text/')) return parseTxt(file);
+  throw new Error('Unsupported file type. Please choose an .epub or .txt file.');
+}

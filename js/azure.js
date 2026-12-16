@@ -1,0 +1,151 @@
+// Azure Speech: voice list + long-form synthesis with sentence bookmarks.
+// Audio is never played by the SDK: we pass a null AudioConfig and take the MP3
+// bytes from the result, then hand them to our single <audio> element.
+
+import { escapeXml } from './text.js';
+
+export class TtsError extends Error {
+  /** kind: 'auth' | 'quota' | 'network' | 'timeout' | 'bad-request' | 'unknown' */
+  constructor(kind, message, detail = '') {
+    super(message);
+    this.kind = kind;
+    this.detail = detail;
+  }
+  get retryable() {
+    return this.kind === 'quota' || this.kind === 'network' || this.kind === 'timeout' || this.kind === 'unknown';
+  }
+}
+
+function classify(detail) {
+  const d = String(detail || '');
+  if (/401|403|unauthori[sz]ed|forbidden|authentication|invalid subscription|access denied/i.test(d)) {
+    return new TtsError('auth', 'Azure rejected the key or region. Check them in Settings.', d);
+  }
+  if (/429|too many requests|throttl|quota|4429/i.test(d)) {
+    return new TtsError('quota', 'Azure rate limit reached (429). Waiting and retrying…', d);
+  }
+  if (/1007|400|invalid ssml|bad request|unsupported voice|voice.*not.*(found|supported)/i.test(d)) {
+    return new TtsError('bad-request', 'Azure could not synthesize this text (bad request / voice not available in this region).', d);
+  }
+  if (/websocket|network|connection|1006|failed to fetch|timeout|unable to contact/i.test(d)) {
+    return new TtsError('network', 'Network problem while contacting Azure.', d);
+  }
+  return new TtsError('unknown', 'Speech synthesis failed.', d);
+}
+
+// ------------------------------------------------------------------ voices
+
+export async function fetchVoices(key, region) {
+  if (!key || !region) throw new TtsError('auth', 'Enter your Azure key and region first.');
+  const url = `https://${encodeURIComponent(region)}.tts.speech.microsoft.com/cognitiveservices/voices/list`;
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'Ocp-Apim-Subscription-Key': key } });
+  } catch (e) {
+    throw new TtsError('network', `Could not reach Azure in region "${region}". Check the region name and your connection.`, String(e));
+  }
+  if (res.status === 401 || res.status === 403) throw new TtsError('auth', 'Azure rejected the key for this region (401). Check the key and region.');
+  if (res.status === 429) throw new TtsError('quota', 'Azure rate limit reached (429). Try again in a minute.');
+  if (!res.ok) throw new TtsError('unknown', `Azure voice list failed (HTTP ${res.status}).`);
+  const list = await res.json();
+  return list.map((v) => ({
+    name: v.ShortName,
+    display: v.LocalName && v.LocalName !== v.DisplayName ? `${v.DisplayName} (${v.LocalName})` : v.DisplayName,
+    locale: v.Locale,
+    localeName: v.LocaleName,
+    gender: v.Gender,
+    multilingual: /Multilingual/i.test(v.ShortName) || (v.SecondaryLocaleList || []).length > 0,
+    secondary: v.SecondaryLocaleList || [],
+  })).sort((a, b) => a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+}
+
+// ------------------------------------------------------------------ SSML
+
+function pct(n) {
+  const v = Math.round(Number(n) || 0);
+  return `${v >= 0 ? '+' : ''}${v}%`;
+}
+
+/**
+ * Build SSML for a list of sentences. Each sentence is preceded by a bookmark
+ * whose name is its index (as a string) so we can map audio time -> sentence.
+ */
+export function buildSsml({ sentences, startIndex, voice, locale, rate, pitch }) {
+  const body = sentences.map((s, i) => {
+    const text = escapeXml(s.replace(/\s+/g, ' ').trim());
+    return `<bookmark mark="${startIndex + i}"/>${text}`;
+  }).join(' ');
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="${escapeXml(locale)}">`
+    + `<voice name="${escapeXml(voice)}"><prosody rate="${pct(rate)}" pitch="${pct(pitch)}">${body}</prosody></voice></speak>`;
+}
+
+// ------------------------------------------------------------------ synth
+
+const SYNTH_TIMEOUT_MS = 90_000;
+
+/**
+ * Synthesize SSML to MP3. Resolves { blob, marks: [{ i, t }], duration }.
+ * `t` is seconds from audio start. Always closes the synthesizer, so a failed
+ * request never leaves a half-open socket behind.
+ */
+export function synthesize({ key, region, ssml, signal }) {
+  const SDK = window.SpeechSDK;
+  if (!SDK) return Promise.reject(new TtsError('unknown', 'Azure Speech SDK failed to load. Reload the page.'));
+  if (!key || !region) return Promise.reject(new TtsError('auth', 'Enter your Azure key and region in Settings.'));
+
+  return new Promise((resolve, reject) => {
+    let done = false;
+    let synth;
+    const marks = [];
+    const finish = (fn, val) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      try { synth?.close(); } catch { /* ignore */ }
+      fn(val);
+    };
+    const onAbort = () => finish(reject, new DOMException('Aborted', 'AbortError'));
+    const timer = setTimeout(() => finish(reject, new TtsError('timeout', 'Azure took too long to respond.')), SYNTH_TIMEOUT_MS);
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener('abort', onAbort);
+
+    try {
+      const config = SDK.SpeechConfig.fromSubscription(key, region);
+      config.speechSynthesisOutputFormat = SDK.SpeechSynthesisOutputFormat.Audio24Khz48KBitRateMonoMp3;
+      synth = new SDK.SpeechSynthesizer(config, null); // null = do not play through speakers
+      // Must be assigned before speaking: the SDK only requests bookmark events if a handler exists.
+      synth.bookmarkReached = (_s, e) => {
+        marks.push({ i: Number(e.text), t: e.audioOffset / 1e7 });
+      };
+      synth.speakSsmlAsync(
+        ssml,
+        (result) => {
+          if (result.reason === SDK.ResultReason.SynthesizingAudioCompleted && result.audioData?.byteLength) {
+            const blob = new Blob([result.audioData], { type: 'audio/mpeg' });
+            marks.sort((a, b) => a.t - b.t);
+            finish(resolve, { blob, marks, duration: (result.audioDuration || 0) / 1e7 });
+          } else {
+            finish(reject, classify(result.errorDetails || 'Synthesis canceled'));
+          }
+        },
+        (err) => finish(reject, classify(err)),
+      );
+    } catch (e) {
+      finish(reject, classify(e?.message || e));
+    }
+  });
+}
+
+/** Short one-off sample for voice preview. Returns a Blob. */
+export async function previewVoice({ key, region, voice, locale, rate, pitch, text }) {
+  const ssml = buildSsml({ sentences: [text], startIndex: 0, voice, locale, rate, pitch });
+  const { blob } = await synthesize({ key, region, ssml });
+  return blob;
+}
+
+export const SAMPLE_TEXT = {
+  zh: '你好，这是一段试听。今天我们一起读书吧。',
+  ja: 'こんにちは。これは試聴用のサンプルです。一緒に本を読みましょう。',
+  en: 'Hello, this is a voice preview. Let us read a book together.',
+};

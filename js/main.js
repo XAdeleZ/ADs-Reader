@@ -1,0 +1,711 @@
+// App wiring: library, reader, settings, voice picker, backup.
+
+import * as db from './db.js';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js';
+import { fetchVoices, previewVoice, SAMPLE_TEXT } from './azure.js';
+import { normalizeLang, hash } from './text.js';
+import { Player } from './player.js';
+import { ReaderView } from './reader.js';
+
+const $ = (id) => document.getElementById(id);
+const LANG_LABELS = { zh: 'Chinese', ja: 'Japanese', en: 'English' };
+const PREFERRED_DEFAULTS = {
+  zh: ['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoxiaoNeural'],
+  ja: ['ja-JP-MasaruMultilingualNeural', 'ja-JP-NanamiNeural'],
+  en: ['en-US-AvaMultilingualNeural', 'en-US-AndrewMultilingualNeural', 'en-US-JennyNeural'],
+};
+
+// ---------------------------------------------------------------- state
+
+const state = {
+  book: null,      // current book meta
+  content: null,   // { chapters }
+  ch: 0,           // rendered chapter
+  pos: { ch: 0, s: 0 },
+  voices: loadCachedVoices(),
+  wakeLock: null,
+};
+
+function loadCachedVoices() {
+  try { return JSON.parse(localStorage.getItem('lr.voices') || 'null'); } catch { return null; }
+}
+
+// ---------------------------------------------------------------- toast & errors
+
+let toastTimer;
+function toast(msg, ms = 3500) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+window.addEventListener('unhandledrejection', (e) => {
+  console.error(e.reason);
+  if (e.reason?.name !== 'AbortError') toast(`Error: ${e.reason?.message || e.reason}`);
+});
+
+// ---------------------------------------------------------------- voices
+
+function voiceFor(book) {
+  if (book?.voice) return book.voice;
+  const { primary } = normalizeLang(book?.lang);
+  const s = getSettings();
+  if (s.langVoices[primary]) return s.langVoices[primary];
+  return defaultVoiceFor(primary);
+}
+
+function defaultVoiceFor(primary) {
+  const list = state.voices || [];
+  for (const name of PREFERRED_DEFAULTS[primary] || []) {
+    if (!list.length || list.some((v) => v.name === name)) return name;
+  }
+  const any = list.find((v) => v.locale.toLowerCase().startsWith(primary + '-'));
+  return any?.name || '';
+}
+
+function voiceLabel(name) {
+  if (!name) return '(none)';
+  const v = state.voices?.find((x) => x.name === name);
+  return v ? `${v.display} · ${v.locale}` : name;
+}
+
+function getParams(book) {
+  const s = getSettings();
+  return {
+    key: getAzureKey(),
+    region: s.region,
+    voice: voiceFor(book),
+    locale: normalizeLang(book?.lang).locale,
+    rate: s.rate,
+    pitch: s.pitch,
+    prefetch: s.prefetch,
+    segmentSeconds: s.segmentSeconds,
+    cacheMB: s.cacheMB,
+  };
+}
+
+// ---------------------------------------------------------------- player & reader
+
+const player = new Player($('audio'), getParams);
+const reader = new ReaderView($('reader-scroll'), $('reader-text'), (s) => {
+  player.unlock();
+  player.playFrom(state.ch, s);
+});
+reader.onFollowChange = (offscreen) => {
+  $('follow').hidden = !(offscreen && player.isPlaying);
+};
+$('follow').onclick = () => {
+  if (state.pos.ch !== state.ch) showChapter(state.pos.ch);
+  reader.highlight(state.pos.s, { force: true });
+};
+
+player.addEventListener('position', (e) => {
+  const { ch, s, seek } = e.detail;
+  state.pos = { ch, s };
+  if (state.book && ch !== state.ch) showChapter(ch);
+  reader.highlight(s, { scroll: true, force: seek && !reader.suspended });
+  updateProgress();
+  saveProgressSoon();
+});
+
+player.addEventListener('state', (e) => {
+  const { state: st, error } = e.detail;
+  const play = $('play');
+  const active = st === 'playing' || st === 'loading';
+  play.textContent = active ? '❚❚' : '▶︎';
+  play.setAttribute('aria-label', active ? 'Pause' : 'Play');
+  $('player-state').textContent = {
+    idle: '', paused: 'Paused', playing: 'Playing', loading: 'Synthesizing…', error: 'Stopped',
+  }[st] || '';
+  if (st === 'error') {
+    showStatus(error?.message || 'Something went wrong.', {
+      error: true, retry: true, settings: error?.kind === 'auth' || error?.kind === 'bad-request',
+    });
+  } else if (st === 'playing') {
+    hideStatus();
+  }
+  updateWakeLock();
+  if (!active) saveProgressNow();
+});
+
+player.addEventListener('status', (e) => showStatus(e.detail.message, { retry: false }));
+player.addEventListener('finished', () => toast('End of book.'));
+
+function showStatus(msg, { error = false, retry = false, settings = false } = {}) {
+  $('status').hidden = false;
+  $('status').classList.toggle('error', error);
+  $('status-text').textContent = msg;
+  $('status-retry').hidden = !retry;
+  $('status-settings').hidden = !settings;
+}
+function hideStatus() { $('status').hidden = true; }
+$('status-close').onclick = hideStatus;
+$('status-retry').onclick = () => { player.unlock(); hideStatus(); player.retry(); };
+$('status-settings').onclick = () => openSettings();
+
+// Transport controls. unlock() must run synchronously inside the tap.
+$('play').onclick = () => {
+  if (!hasCredentials()) { openSettings(); toast('Add your Azure key and region first.'); return; }
+  player.unlock();
+  if (player.state === 'idle' || player.state === 'error') player.playFrom(state.pos.ch, state.pos.s);
+  else player.toggle();
+};
+$('sent-prev').onclick = () => { player.unlock(); ensurePos(); player.skipSentence(-1); };
+$('sent-next').onclick = () => { player.unlock(); ensurePos(); player.skipSentence(1); };
+$('seg-prev').onclick = () => { player.unlock(); ensurePos(); player.skipSegment(-1); };
+$('seg-next').onclick = () => { player.unlock(); ensurePos(); player.skipSegment(1); };
+function ensurePos() { if (!player.pos) player.pos = { ...state.pos }; }
+
+// ---------------------------------------------------------------- reader view
+
+function showChapter(ch) {
+  const c = state.content.chapters[ch];
+  if (!c) return;
+  state.ch = ch;
+  reader.render(c, ch, normalizeLang(state.book.lang).locale);
+  $('reader-chapter').textContent = c.title;
+  $('prev-chapter').disabled = ch === 0;
+  $('next-chapter').disabled = ch >= state.content.chapters.length - 1;
+}
+
+function goChapter(ch) {
+  showChapter(ch);
+  state.pos = { ch, s: 0 };
+  reader.highlight(0, { scroll: false });
+  updateProgress();
+  saveProgressSoon();
+  if (player.isPlaying) player.playFrom(ch, 0);
+  else player.pos = { ch, s: 0 };
+}
+$('prev-chapter').onclick = () => { player.unlock(); goChapter(state.ch - 1); };
+$('next-chapter').onclick = () => { player.unlock(); goChapter(state.ch + 1); };
+
+function bookPercent(book, pos) {
+  if (!book?.chapterCounts) return 0;
+  let before = 0;
+  for (let i = 0; i < pos.ch; i++) before += book.chapterCounts[i] || 0;
+  return book.total ? Math.min(100, ((before + pos.s) / book.total) * 100) : 0;
+}
+
+function updateProgress() {
+  const pct = bookPercent(state.book, state.pos);
+  $('progress-fill').style.width = `${pct}%`;
+  $('progress-text').textContent = `${pct.toFixed(1)}%`;
+}
+
+let saveTimer;
+function saveProgressSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveProgressNow, 1500);
+}
+function saveProgressNow() {
+  clearTimeout(saveTimer);
+  if (!state.book) return;
+  const rec = {
+    bookId: state.book.id, ch: state.pos.ch, s: state.pos.s,
+    pct: bookPercent(state.book, state.pos), updatedAt: Date.now(),
+  };
+  db.put('progress', rec).catch((e) => console.warn('Saving progress failed', e));
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveProgressNow(); else updateWakeLock(); });
+window.addEventListener('pagehide', saveProgressNow);
+
+async function openBook(id) {
+  player.stop();
+  const [book, content, progress] = await Promise.all([db.get('books', id), db.get('content', id), db.get('progress', id)]);
+  if (!book || !content) { toast('This book could not be loaded.'); return renderLibrary(); }
+  state.book = book;
+  state.content = content;
+  let pos = progress ? { ch: progress.ch, s: progress.s } : { ch: 0, s: 0 };
+  if (!content.chapters[pos.ch]) pos = { ch: 0, s: 0 };
+  const count = content.chapters[pos.ch].blocks.reduce((n, b) => n + b.s.length, 0);
+  if (pos.s >= count) pos.s = 0;
+  state.pos = pos;
+  player.load(book, content);
+  player.pos = { ...pos };
+
+  book.lastOpened = Date.now();
+  db.put('books', book).catch(() => {});
+
+  $('library-view').hidden = true;
+  $('reader-view').hidden = false;
+  $('reader-book').textContent = book.title;
+  hideStatus();
+  showChapter(pos.ch);
+  reader.highlight(pos.s, { force: true });
+  updateProgress();
+  if (!hasCredentials()) showStatus('Add your Azure key and region in Settings to start listening.', { settings: true });
+  history.replaceState(null, '', `#book=${encodeURIComponent(id)}`);
+}
+
+$('back').onclick = () => {
+  saveProgressNow();
+  player.stop();
+  state.book = null;
+  state.content = null;
+  $('reader-view').hidden = true;
+  $('library-view').hidden = false;
+  history.replaceState(null, '', location.pathname);
+  renderLibrary();
+};
+
+// ---------------------------------------------------------------- library
+
+async function renderLibrary() {
+  const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')]);
+  const prog = new Map(progress.map((p) => [p.bookId, p]));
+  books.sort((a, b) => (b.lastOpened || b.addedAt) - (a.lastOpened || a.addedAt));
+  const list = $('book-list');
+  list.replaceChildren();
+  for (const b of books) {
+    const p = prog.get(b.id);
+    const li = document.createElement('li');
+    li.className = 'book';
+    li.innerHTML = `
+      <div class="book-main">
+        <div class="book-title ellipsis"></div>
+        <div class="book-sub ellipsis"><span class="badge"></span><span class="author"></span></div>
+        <div class="bar-mini"><div></div></div>
+      </div>
+      <button class="btn small danger" aria-label="Delete">Delete</button>`;
+    li.querySelector('.book-title').textContent = b.title;
+    li.querySelector('.badge').textContent = `${b.format.toUpperCase()} · ${normalizeLang(b.lang).locale}`;
+    li.querySelector('.author').textContent = [b.author, p ? `${p.pct.toFixed(0)}%` : 'Not started'].filter(Boolean).join(' · ');
+    li.querySelector('.bar-mini > div').style.width = `${p?.pct || 0}%`;
+    li.onclick = () => openBook(b.id);
+    li.querySelector('button').onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete "${b.title}" and its saved audio?`)) return;
+      await db.deleteBook(b.id);
+      renderLibrary();
+    };
+    list.appendChild(li);
+  }
+  $('library-empty').hidden = books.length > 0;
+  $('setup-hint').hidden = hasCredentials();
+}
+
+$('file-input').onchange = async (e) => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  let lastId = null;
+  for (const file of files) {
+    try {
+      toast(`Importing ${file.name}…`, 60000);
+      const { meta, chapters } = await parseFile(file);
+      const counts = chapters.map((c) => c.blocks.reduce((n, b) => n + b.s.length, 0));
+      const total = counts.reduce((a, b) => a + b, 0);
+      // Stable id from content, so a backup restores progress after re-importing the same file.
+      const id = `${meta.format}-${hash(`${meta.title}|${meta.author}|${total}|${chapters[0]?.blocks[0]?.s[0] || ''}`)}`;
+      const existing = await db.get('books', id);
+      const book = {
+        id, title: meta.title, author: meta.author, format: meta.format,
+        lang: existing?.lang || meta.lang, detectedLang: meta.lang, declaredLang: meta.declaredLang,
+        voice: existing?.voice || null,
+        chapterCounts: counts, total,
+        addedAt: existing?.addedAt || Date.now(), lastOpened: Date.now(), parserVersion: PARSER_VERSION,
+      };
+      let content = { id, chapters };
+      if (existing && existing.lang !== meta.lang) {
+        content = { id, chapters: resplit(chapters, normalizeLang(existing.lang).locale) };
+        book.chapterCounts = content.chapters.map((c) => c.blocks.reduce((n, b) => n + b.s.length, 0));
+        book.total = book.chapterCounts.reduce((a, b) => a + b, 0);
+      }
+      await db.addBook(book, content, file);
+      lastId = id;
+      toast(existing ? `Updated "${meta.title}".` : `Added "${meta.title}" (${normalizeLang(book.lang).locale}).`);
+    } catch (err) {
+      console.error(err);
+      toast(`Could not import ${file.name}: ${err.message}`, 6000);
+    }
+  }
+  requestPersistence();
+  await renderLibrary();
+  if (files.length === 1 && lastId) openBook(lastId);
+};
+
+async function requestPersistence() {
+  try {
+    if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+  } catch { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- settings dialog
+
+function openSettings() {
+  const s = getSettings();
+  $('set-key').value = getAzureKey();
+  $('set-region').value = s.region;
+  $('set-rate').value = s.rate;
+  $('set-pitch').value = s.pitch;
+  $('set-segment').value = String(s.segmentSeconds);
+  $('set-prefetch').value = String(s.prefetch);
+  $('set-autoscroll').checked = s.autoScroll;
+  $('set-wakelock').checked = s.wakeLock;
+  $('set-font').value = s.fontSize;
+  $('set-cache').value = s.cacheMB;
+  $('key-status').textContent = state.voices ? `${state.voices.length} voices loaded.` : '';
+  showRateLabels();
+  renderLangVoices();
+  refreshStorageInfo();
+  $('settings-dialog').showModal();
+}
+$('open-settings').onclick = openSettings;
+$('reader-settings').onclick = openSettings;
+document.querySelector('[data-action=settings]').onclick = openSettings;
+$('settings-dialog').addEventListener('close', () => {
+  saveKeyFields();
+  if (!state.book) renderLibrary();
+  else if (hasCredentials()) hideStatus();
+});
+
+function saveKeyFields() {
+  const key = $('set-key').value.trim();
+  const region = $('set-region').value.trim().toLowerCase().replace(/\s+/g, '');
+  if (key !== getAzureKey()) setAzureKey(key);
+  if (region !== getSettings().region) updateSettings({ region });
+}
+
+$('toggle-key').onclick = () => {
+  const k = $('set-key');
+  k.type = k.type === 'password' ? 'text' : 'password';
+  $('toggle-key').textContent = k.type === 'password' ? 'Show' : 'Hide';
+};
+
+$('test-key').onclick = async () => {
+  saveKeyFields();
+  const st = $('key-status');
+  st.textContent = 'Checking…';
+  st.style.color = '';
+  try {
+    const voices = await fetchVoices(getAzureKey(), getSettings().region);
+    state.voices = voices;
+    localStorage.setItem('lr.voices', JSON.stringify(voices));
+    st.textContent = `OK — ${voices.length} voices available.`;
+    // Fill in sensible defaults for languages that have none yet.
+    const lv = { ...getSettings().langVoices };
+    for (const p of Object.keys(LANG_LABELS)) if (!lv[p]) lv[p] = defaultVoiceFor(p);
+    updateSettings({ langVoices: lv });
+    renderLangVoices();
+  } catch (e) {
+    st.textContent = e.message;
+    st.style.color = 'var(--danger)';
+  }
+};
+
+function renderLangVoices() {
+  const box = $('lang-voices');
+  box.replaceChildren();
+  const lv = getSettings().langVoices;
+  for (const [p, label] of Object.entries(LANG_LABELS)) {
+    const row = document.createElement('div');
+    row.className = 'lang-voice';
+    row.innerHTML = '<span class="lang"></span><span class="name ellipsis"></span><button class="btn small" type="button">Change</button>';
+    row.querySelector('.lang').textContent = label;
+    row.querySelector('.name').textContent = voiceLabel(lv[p] || defaultVoiceFor(p));
+    row.querySelector('button').onclick = () => openVoicePicker({
+      lang: p,
+      selected: lv[p],
+      title: `${label} voice`,
+      onPick: (name) => {
+        updateSettings({ langVoices: { ...getSettings().langVoices, [p]: name } });
+        renderLangVoices();
+        if (state.book && !state.book.voice && normalizeLang(state.book.lang).primary === p) player.paramsChanged();
+      },
+    });
+    box.appendChild(row);
+  }
+}
+
+function showRateLabels() {
+  const s = getSettings();
+  $('rate-val').textContent = `${s.rate >= 0 ? '+' : ''}${s.rate}%`;
+  $('pitch-val').textContent = `${s.pitch >= 0 ? '+' : ''}${s.pitch}%`;
+}
+
+// Rate/pitch: apply on release (change), not on every drag step (each restart costs a request).
+$('set-rate').oninput = () => { $('rate-val').textContent = `${$('set-rate').value}%`; };
+$('set-pitch').oninput = () => { $('pitch-val').textContent = `${$('set-pitch').value}%`; };
+$('set-rate').onchange = () => { updateSettings({ rate: Number($('set-rate').value) }); showRateLabels(); player.paramsChanged(); };
+$('set-pitch').onchange = () => { updateSettings({ pitch: Number($('set-pitch').value) }); showRateLabels(); player.paramsChanged(); };
+$('set-segment').onchange = () => { updateSettings({ segmentSeconds: Number($('set-segment').value) }); player.paramsChanged(); };
+$('set-prefetch').onchange = () => updateSettings({ prefetch: Number($('set-prefetch').value) });
+$('set-autoscroll').onchange = () => updateSettings({ autoScroll: $('set-autoscroll').checked });
+$('set-wakelock').onchange = () => { updateSettings({ wakeLock: $('set-wakelock').checked }); updateWakeLock(); };
+$('set-font').oninput = () => updateSettings({ fontSize: Number($('set-font').value) });
+$('set-cache').onchange = () => {
+  const mb = Math.max(50, Number($('set-cache').value) || 500);
+  updateSettings({ cacheMB: mb });
+  db.evictAudio(mb * 1024 * 1024).then(refreshStorageInfo);
+};
+$('clear-cache').onclick = async () => {
+  if (!confirm('Delete all saved audio? Re-listening will need new Azure requests.')) return;
+  await db.clearAudio();
+  refreshStorageInfo();
+  toast('Audio cache cleared.');
+};
+
+function applyVisualSettings(s) {
+  document.documentElement.style.setProperty('--font-size', `${s.fontSize}px`);
+  reader.autoScroll = s.autoScroll;
+}
+onSettingsChange(applyVisualSettings);
+applyVisualSettings(getSettings());
+
+async function refreshStorageInfo() {
+  try {
+    const bytes = await db.audioCacheSize();
+    $('cache-usage').textContent = `Currently ${(bytes / 1048576).toFixed(1)} MB.`;
+  } catch { /* ignore */ }
+  try {
+    const persisted = await navigator.storage?.persisted?.();
+    const est = await navigator.storage?.estimate?.();
+    const used = est ? `${(est.usage / 1048576).toFixed(0)} MB used` : '';
+    $('storage-status').textContent = `Storage: ${persisted ? 'persistent' : 'best-effort (may be cleared by the browser)'}${used ? ` · ${used}` : ''}.`;
+  } catch { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- voice picker
+
+let pickerOpts = null;
+const previewAudio = new Audio();
+
+function openVoicePicker(opts) {
+  if (!state.voices?.length) {
+    toast('Load voices first: enter key and region, then tap "Save & load voices".');
+    if (!$('settings-dialog').open) openSettings();
+    return;
+  }
+  pickerOpts = opts;
+  $('voice-title').textContent = opts.title || 'Choose voice';
+  const sel = $('voice-lang');
+  const prims = [...new Set(state.voices.map((v) => v.locale.split('-')[0]))].sort();
+  sel.replaceChildren(new Option('All languages', ''), ...prims.map((p) => new Option(LANG_LABELS[p] ? `${LANG_LABELS[p]} (${p})` : p, p)));
+  sel.value = opts.lang || '';
+  $('voice-search').value = '';
+  renderVoiceList();
+  $('voice-dialog').showModal();
+}
+
+function renderVoiceList() {
+  const lang = $('voice-lang').value;
+  const q = $('voice-search').value.trim().toLowerCase();
+  const multi = $('voice-multi').checked;
+  const list = $('voice-list');
+  list.replaceChildren();
+  const shown = state.voices.filter((v) => {
+    // Multilingual voices are listed under every language they can speak.
+    if (lang && !v.locale.startsWith(lang + '-') && !(v.multilingual && v.secondary.some((l) => l.startsWith(lang + '-')))) return false;
+    if (multi && !v.multilingual) return false;
+    if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName}`.toLowerCase().includes(q)) return false;
+    return true;
+  }).sort((a, b) => (b.multilingual - a.multilingual) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+  for (const v of shown.slice(0, 400)) {
+    const li = document.createElement('li');
+    if (v.name === pickerOpts?.selected) li.classList.add('selected');
+    li.innerHTML = '<div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
+    li.querySelector('.v-name').textContent = v.display;
+    li.querySelector('.v-sub').textContent = `${v.name} · ${v.gender}${v.multilingual ? ' · Multilingual' : ''}`;
+    const [playBtn, useBtn] = li.querySelectorAll('button');
+    playBtn.onclick = () => preview(v, playBtn);
+    useBtn.onclick = () => {
+      pickerOpts?.onPick(v.name);
+      $('voice-dialog').close();
+    };
+    list.appendChild(li);
+  }
+  if (!shown.length) list.innerHTML = '<li class="muted">No voices match.</li>';
+}
+$('voice-lang').onchange = renderVoiceList;
+$('voice-search').oninput = renderVoiceList;
+$('voice-multi').onchange = renderVoiceList;
+$('voice-dialog').addEventListener('close', () => { previewAudio.pause(); });
+
+async function preview(v, btn) {
+  const lang = $('voice-lang').value || v.locale.split('-')[0];
+  const prim = SAMPLE_TEXT[lang] ? lang : (SAMPLE_TEXT[v.locale.split('-')[0]] ? v.locale.split('-')[0] : 'en');
+  const locale = v.multilingual && lang ? (state.voices.find((x) => x.locale.startsWith(lang + '-'))?.locale || v.locale) : v.locale;
+  btn.disabled = true;
+  btn.textContent = '…';
+  // Unlock the preview element inside the tap.
+  previewAudio.play().catch(() => {});
+  try {
+    const s = getSettings();
+    const blob = await previewVoice({ key: getAzureKey(), region: s.region, voice: v.name, locale, rate: s.rate, pitch: s.pitch, text: SAMPLE_TEXT[prim] });
+    if (previewAudio.src) URL.revokeObjectURL(previewAudio.src);
+    previewAudio.src = URL.createObjectURL(blob);
+    if (player.state === 'playing') player.pause();
+    await previewAudio.play();
+  } catch (e) {
+    toast(`Preview failed: ${e.message}`, 5000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '▶︎';
+  }
+}
+
+// ---------------------------------------------------------------- TOC
+
+$('open-toc').onclick = () => {
+  const list = $('toc-list');
+  list.replaceChildren();
+  state.content.chapters.forEach((c, i) => {
+    const li = document.createElement('li');
+    li.textContent = c.title;
+    if (i === state.ch) li.className = 'current';
+    li.onclick = () => { $('toc-dialog').close(); player.unlock(); goChapter(i); };
+    list.appendChild(li);
+  });
+  $('toc-dialog').showModal();
+  list.querySelector('.current')?.scrollIntoView({ block: 'center' });
+};
+
+// ---------------------------------------------------------------- book settings
+
+function renderBookDialog() {
+  const b = state.book;
+  const locale = normalizeLang(b.lang).locale;
+  const sel = $('book-lang');
+  if (![...sel.options].some((o) => o.value === locale)) sel.add(new Option(locale, locale));
+  sel.value = locale;
+  const src = b.declaredLang ? `EPUB declares "${b.declaredLang}".` : `Detected from text: ${normalizeLang(b.detectedLang).locale}.`;
+  $('book-lang-note').textContent = src;
+  $('book-voice').textContent = b.voice ? voiceLabel(b.voice) : `Default for language — ${voiceLabel(voiceFor({ lang: b.lang }))}`;
+  $('book-voice-reset').hidden = !b.voice;
+}
+$('open-book-settings').onclick = () => { renderBookDialog(); $('book-dialog').showModal(); };
+
+$('book-lang').onchange = async () => {
+  const b = state.book;
+  const locale = $('book-lang').value;
+  if (locale === normalizeLang(b.lang).locale) return;
+  const wasPlaying = player.isPlaying;
+  player.stop();
+  // Re-split sentences with the new language rules; keep the chapter, restart at its top.
+  const chapters = resplit(state.content.chapters, locale);
+  b.lang = locale;
+  b.chapterCounts = chapters.map((c) => c.blocks.reduce((n, bl) => n + bl.s.length, 0));
+  b.total = b.chapterCounts.reduce((x, y) => x + y, 0);
+  state.content = { id: b.id, chapters };
+  await db.put('content', state.content);
+  await db.put('books', b);
+  await db.clearAudio(b.id);
+  player.load(b, state.content);
+  state.pos = { ch: state.ch, s: 0 };
+  player.pos = { ...state.pos };
+  showChapter(state.ch);
+  reader.highlight(0, { force: true });
+  saveProgressNow();
+  renderBookDialog();
+  if (wasPlaying) player.playFrom(state.pos.ch, 0);
+};
+
+$('book-voice-change').onclick = () => {
+  const b = state.book;
+  openVoicePicker({
+    lang: normalizeLang(b.lang).primary,
+    selected: b.voice || voiceFor(b),
+    title: 'Voice for this book',
+    onPick: async (name) => {
+      b.voice = name;
+      await db.put('books', b);
+      renderBookDialog();
+      player.paramsChanged();
+    },
+  });
+};
+$('book-voice-reset').onclick = async () => {
+  state.book.voice = null;
+  await db.put('books', state.book);
+  renderBookDialog();
+  player.paramsChanged();
+};
+$('book-clear-cache').onclick = async () => {
+  await db.clearAudio(state.book.id);
+  toast('Audio cache for this book cleared.');
+};
+
+// ---------------------------------------------------------------- wake lock
+
+async function updateWakeLock() {
+  const want = getSettings().wakeLock && player.isPlaying && !document.hidden;
+  try {
+    if (want && !state.wakeLock && navigator.wakeLock) {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+      state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+    } else if (!want && state.wakeLock) {
+      await state.wakeLock.release();
+      state.wakeLock = null;
+    }
+  } catch (e) {
+    console.warn('Wake lock failed', e);
+  }
+}
+
+// ---------------------------------------------------------------- backup
+
+$('export-backup').onclick = async () => {
+  const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')]);
+  const data = {
+    app: 'listen-reader', version: 1, exportedAt: new Date().toISOString(),
+    settings: getSettings(),
+    books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, lang: b.lang, voice: b.voice, format: b.format })),
+    progress,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `listen-reader-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+
+$('import-backup').onchange = async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'listen-reader') throw new Error('Not a Listen Reader backup file.');
+    if (data.settings) replaceSettings({ ...data.settings, region: data.settings.region || getSettings().region });
+    const books = await db.getAll('books');
+    const byId = new Map(books.map((b) => [b.id, b]));
+    const byTitle = new Map(books.map((b) => [`${b.title}|${b.author}`, b]));
+    const meta = new Map((data.books || []).map((b) => [b.id, b]));
+    let restored = 0;
+    for (const p of data.progress || []) {
+      const m = meta.get(p.bookId);
+      const target = byId.get(p.bookId) || (m && byTitle.get(`${m.title}|${m.author}`));
+      if (!target) continue;
+      await db.put('progress', { ...p, bookId: target.id });
+      if (m && (m.voice !== undefined || m.lang)) {
+        if (m.voice) target.voice = m.voice;
+        await db.put('books', target);
+      }
+      restored++;
+    }
+    toast(`Backup imported. Progress restored for ${restored} book(s).`);
+    openSettings();
+  } catch (err) {
+    toast(`Import failed: ${err.message}`, 6000);
+  }
+};
+
+// ---------------------------------------------------------------- startup
+
+async function start() {
+  await renderLibrary();
+  const m = location.hash.match(/book=([^&]+)/);
+  if (m) openBook(decodeURIComponent(m[1])).catch(() => renderLibrary());
+}
+
+// Wait for vendored classic scripts (deferred) — module scripts run after them anyway.
+start().catch((e) => {
+  console.error(e);
+  toast(`Startup failed: ${e.message}. Private browsing may block storage.`, 8000);
+});

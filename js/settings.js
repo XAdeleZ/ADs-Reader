@@ -1,0 +1,66 @@
+// App settings, persisted in localStorage.
+// The Azure key is stored under its own localStorage item and is never part of
+// exported backups unless the user explicitly opts in.
+
+const SETTINGS_KEY = 'lr.settings';
+const AZURE_KEY = 'lr.azureKey';
+
+const DEFAULTS = {
+  region: '',
+  // Default voice per primary language subtag, e.g. { zh: 'zh-CN-XiaoxiaoMultilingualNeural' }
+  langVoices: {},
+  rate: 0,          // percent, -50..+100, written into SSML <prosody rate>
+  pitch: 0,         // percent, -50..+50, written into SSML <prosody pitch>
+  prefetch: 1,      // how many segments to synthesize ahead
+  segmentSeconds: 90, // target length of one synthesized segment
+  cacheMB: 500,     // audio cache cap in IndexedDB
+  autoScroll: true,
+  wakeLock: false,
+  fontSize: 19,
+};
+
+let current = load();
+const listeners = new Set();
+
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    return { ...DEFAULTS, ...raw, langVoices: { ...(raw.langVoices || {}) } };
+  } catch {
+    return { ...DEFAULTS, langVoices: {} };
+  }
+}
+
+export function getSettings() {
+  return current;
+}
+
+export function updateSettings(patch) {
+  current = { ...current, ...patch };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(current));
+  for (const fn of listeners) fn(current, patch);
+}
+
+export function onSettingsChange(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function getAzureKey() {
+  return localStorage.getItem(AZURE_KEY) || '';
+}
+
+export function setAzureKey(key) {
+  if (key) localStorage.setItem(AZURE_KEY, key.trim());
+  else localStorage.removeItem(AZURE_KEY);
+}
+
+export function hasCredentials() {
+  return !!(getAzureKey() && current.region);
+}
+
+export function replaceSettings(obj) {
+  current = { ...DEFAULTS, ...obj, langVoices: { ...(obj.langVoices || {}) } };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(current));
+  for (const fn of listeners) fn(current, obj);
+}

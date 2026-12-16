@@ -1,0 +1,22 @@
+# Never commit keys or local config.
+.env
+.env.*
+*.local
+*.local.*
+*.local.json
+config.local.*
+secrets.*
+*.key
+*azure*key*
+local/
+test-books/
+*.epub
+*.txt
+!vendor/*.txt
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+node_modules/

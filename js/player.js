@@ -1,0 +1,607 @@
+// Long-form player.
+//
+// Design (see README for the reasoning):
+// - Each chapter is cut into deterministic segments of ~N seconds of speech.
+//   One segment = one Azure request = one MP3 blob, with a bookmark before every
+//   sentence so we know when each sentence starts in the audio.
+// - Exactly one <audio> element plays everything. No Web Audio.
+// - While a segment plays, the next one(s) are synthesized and cached in
+//   IndexedDB, so the switch on 'ended' is synchronous and needs no network.
+// - If the next segment is not ready yet, a short silent clip loops on the same
+//   element so iOS keeps the page's audio session (and our JS) alive.
+// - Every async step is guarded by a "token": starting a new playback makes all
+//   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
+
+import * as db from './db.js';
+import { synthesize, buildSsml, TtsError } from './azure.js';
+import { estimateSeconds, hash } from './text.js';
+
+const MAX_SEGMENT_CHARS = 3000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Tiny silent WAV used to unlock the <audio> element inside a user gesture and
+// to bridge gaps while waiting for the network.
+function makeSilentWav(seconds = 1) {
+  const rate = 8000;
+  const n = Math.floor(rate * seconds);
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  w(36, 'data'); v.setUint32(40, n, true);
+  new Uint8Array(buf, 44).fill(128); // 8-bit PCM silence
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+export class Player extends EventTarget {
+  /**
+   * @param {HTMLAudioElement} audio
+   * @param {() => {key, region, voice, locale, rate, pitch, prefetch, segmentSeconds, cacheMB}} getParams
+   */
+  constructor(audio, getParams) {
+    super();
+    this.audio = audio;
+    this.getParams = getParams;
+    this.silentUrl = makeSilentWav(1);
+    this.unlocked = false;
+
+    this.book = null;        // book meta
+    this.sentences = [];     // per chapter: flat sentence arrays
+    this.bounds = [];        // per chapter: cached segment bounds [{start, end}]
+    this.boundsSig = '';     // params signature the bounds were computed with
+
+    this.token = 0;
+    this.state = 'idle';     // idle | loading | playing | paused | error
+    this.error = null;
+    this.current = null;     // { entry, plan, url }
+    this.pos = null;         // { ch, s }
+    this.bridging = false;   // silent filler is playing
+    this.prefetched = new Map(); // key -> { promise, entry?, controller }
+    this.waitingNext = null; // plan we are waiting for while bridging
+
+    this._bindAudio();
+    this._bindMediaSession();
+  }
+
+  // ------------------------------------------------------------ public API
+
+  /** Call synchronously inside a user gesture (tap) before any await. */
+  unlock() {
+    if (this.unlocked) return;
+    const a = this.audio;
+    if (a.src && !a.paused) { this.unlocked = true; return; }
+    try {
+      a.loop = false;
+      a.src = this.silentUrl;
+      const p = a.play();
+      if (p) p.catch(() => {});
+      // WebKit lifts the autoplay restriction for this element as soon as play()
+      // is called inside a gesture, so treat it as unlocked right away.
+      this.unlocked = true;
+    } catch { /* ignore */ }
+  }
+
+  load(book, content) {
+    this.stop();
+    this.book = book;
+    this.sentences = content.chapters.map((c) => c.blocks.flatMap((b) => b.s));
+    this.chapterTitles = content.chapters.map((c) => c.title);
+    this.bounds = [];
+    this.boundsSig = '';
+    this._clearPrefetch();
+  }
+
+  stop() {
+    this.token++;
+    this._clearPrefetch();
+    this.waitingNext = null;
+    this.bridging = false;
+    try { this.audio.pause(); } catch { /* ignore */ }
+    this._setCurrent(null);
+    this._setState('idle');
+  }
+
+  get isPlaying() {
+    return this.state === 'playing' || this.state === 'loading';
+  }
+
+  async playFrom(ch, s) {
+    if (!this.book) return;
+    const token = ++this.token;
+    this.waitingNext = null;
+    this.error = null;
+    this.pos = { ch, s };
+    this._emit('position', { ch, s, seek: true });
+    // Don't interrupt the silent clip: it may be the gesture-unlock playing right now.
+    if (!this._isSilent()) { try { this.audio.pause(); } catch { /* ignore */ } }
+    this._setState('loading');
+    this._updateMediaMetadata(ch);
+
+    // Keep the session alive while we fetch (only matters if we were already unlocked).
+    this._startBridge();
+
+    try {
+      const params = this._params();
+      const seg = this._segmentAt(ch, s, params);
+      const fullKey = this._key(ch, seg.start, seg.end, params);
+      let entry = null;
+      let plan;
+      if (s > seg.start) {
+        // Prefer a cached full segment and just seek into it.
+        entry = this._readyPrefetch(fullKey) || await db.getAudio(fullKey).catch(() => null);
+        if (entry) plan = { ch, start: seg.start, end: seg.end };
+      }
+      if (!entry) {
+        plan = { ch, start: s, end: seg.end };
+        entry = await this._getEntry(plan, params, token, true);
+      }
+      if (token !== this.token) return;
+      this._playEntry(entry, plan, s, token);
+    } catch (e) {
+      if (token !== this.token) return;
+      if (e?.name === 'AbortError') return;
+      this._fail(e);
+    }
+  }
+
+  toggle() {
+    if (this.state === 'playing') return this.pause();
+    if (this.state === 'paused' && this.current) return this.resume();
+    if (this.state === 'loading') return this.pause();
+    if (this.pos) return this.playFrom(this.pos.ch, this.pos.s);
+  }
+
+  pause() {
+    if (this.state === 'loading') {
+      // Cancel the pending start; keep position.
+      this.token++;
+      this.waitingNext = null;
+      this.bridging = false;
+      try { this.audio.pause(); } catch { /* ignore */ }
+      // The element holds the silent bridge clip now, so drop the old entry:
+      // resuming will restart from this.pos.
+      this._setCurrent(null);
+      this._setState('paused');
+      return;
+    }
+    try { this.audio.pause(); } catch { /* ignore */ }
+    this._setState('paused');
+  }
+
+  resume() {
+    if (!this.current) return this.pos && this.playFrom(this.pos.ch, this.pos.s);
+    this.audio.play().then(() => this._setState('playing')).catch((e) => this._playRejected(e));
+  }
+
+  retry() {
+    if (this.pos) return this.playFrom(this.pos.ch, this.pos.s);
+  }
+
+  /** Jump by n sentences (can cross chapters). */
+  skipSentence(n) {
+    if (!this.pos) return;
+    let { ch, s } = this.pos;
+    s += n;
+    while (s < 0 && ch > 0) { ch--; s += this.sentences[ch].length; }
+    while (s >= this.sentences[ch].length && ch < this.sentences.length - 1) { s -= this.sentences[ch].length; ch++; }
+    s = Math.max(0, Math.min(s, this.sentences[ch].length - 1));
+    // Fast path: same audio entry, just seek.
+    const cur = this.current;
+    if (cur && cur.plan.ch === ch && s >= cur.plan.start && s < cur.plan.end && this.state !== 'loading') {
+      const t = this._timeOf(cur.entry, s);
+      if (t != null) {
+        this.audio.currentTime = t + 0.01;
+        this.pos = { ch, s };
+        this._emit('position', { ch, s, seek: true });
+        if (this.state === 'paused') this.resume();
+        return;
+      }
+    }
+    return this.playFrom(ch, s);
+  }
+
+  /** Jump by whole segments. */
+  skipSegment(n) {
+    if (!this.pos) return;
+    const params = this._params();
+    let { ch, s } = this.pos;
+    let seg = this._segmentAt(ch, s, params);
+    if (n < 0) {
+      // Restart current segment if we're more than a few seconds in.
+      if (this.current && this.audio.currentTime > 4 && s > seg.start) return this.playFrom(ch, seg.start);
+      if (seg.start > 0) return this.playFrom(ch, this._segmentAt(ch, seg.start - 1, params).start);
+      if (ch > 0) {
+        const prevCh = ch - 1;
+        const last = this.sentences[prevCh].length - 1;
+        return this.playFrom(prevCh, this._segmentAt(prevCh, Math.max(0, last), params).start);
+      }
+      return this.playFrom(ch, 0);
+    }
+    const next = this._nextPlan({ ch, start: seg.start, end: seg.end }, params);
+    if (next) return this.playFrom(next.ch, next.start);
+  }
+
+  /** Voice / rate / pitch changed: drop prefetched audio and restart if playing. */
+  paramsChanged() {
+    this._clearPrefetch();
+    this.bounds = [];
+    if (this.isPlaying && this.pos) this.playFrom(this.pos.ch, this.pos.s);
+  }
+
+  // ------------------------------------------------------------ segments
+
+  _params() {
+    return this.getParams(this.book);
+  }
+
+  _bounds(ch, params) {
+    const sig = `${params.segmentSeconds}|${params.rate}`;
+    if (sig !== this.boundsSig) { this.bounds = []; this.boundsSig = sig; }
+    if (this.bounds[ch]) return this.bounds[ch];
+    const list = [];
+    const sents = this.sentences[ch] || [];
+    const target = params.segmentSeconds * (1 + params.rate / 100);
+    const lang = (params.locale || 'en').split('-')[0];
+    let start = 0;
+    let secs = 0;
+    let chars = 0;
+    for (let i = 0; i < sents.length; i++) {
+      const len = sents[i].length;
+      if (i > start && (secs >= target || chars + len > MAX_SEGMENT_CHARS)) {
+        list.push({ start, end: i });
+        start = i; secs = 0; chars = 0;
+      }
+      secs += estimateSeconds(sents[i], lang);
+      chars += len;
+    }
+    if (sents.length) list.push({ start, end: sents.length });
+    this.bounds[ch] = list;
+    return list;
+  }
+
+  _segmentAt(ch, s, params) {
+    const list = this._bounds(ch, params);
+    let lo = 0, hi = list.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (list[mid].start <= s) lo = mid; else hi = mid - 1;
+    }
+    return list[lo] || { start: 0, end: (this.sentences[ch] || []).length };
+  }
+
+  _nextPlan(plan, params) {
+    const sents = this.sentences[plan.ch];
+    if (plan.end < sents.length) {
+      const seg = this._segmentAt(plan.ch, plan.end, params);
+      return { ch: plan.ch, start: plan.end, end: seg.end };
+    }
+    for (let ch = plan.ch + 1; ch < this.sentences.length; ch++) {
+      if (this.sentences[ch].length) {
+        const seg = this._segmentAt(ch, 0, params);
+        return { ch, start: 0, end: seg.end };
+      }
+    }
+    return null;
+  }
+
+  _key(ch, start, end, p) {
+    const text = this.sentences[ch].slice(start, end).join('');
+    return [this.book.id, ch, start, end, p.voice, p.rate, p.pitch, hash(text)].join('|');
+  }
+
+  // ------------------------------------------------------------ fetching
+
+  _readyPrefetch(key) {
+    return this.prefetched.get(key)?.entry || null;
+  }
+
+  /** Get audio for a plan: memory -> IndexedDB -> Azure (with retries). */
+  async _getEntry(plan, params, token, foreground) {
+    const key = this._key(plan.ch, plan.start, plan.end, params);
+    const pf = this.prefetched.get(key);
+    if (pf) {
+      if (pf.entry) return pf.entry;
+      try { return await pf.promise; } catch (e) { if (e?.name !== 'AbortError') throw e; }
+    }
+    const cached = await db.getAudio(key).catch(() => null);
+    if (cached) return cached;
+    return this._synthWithRetry(plan, params, key, token, foreground);
+  }
+
+  async _synthWithRetry(plan, params, key, token, foreground, signal) {
+    if (!params.voice) throw new TtsError('auth', 'No voice selected. Choose a voice in Settings.');
+    const sentences = this.sentences[plan.ch].slice(plan.start, plan.end);
+    const ssml = buildSsml({
+      sentences, startIndex: plan.start, voice: params.voice, locale: params.locale,
+      rate: params.rate, pitch: params.pitch,
+    });
+    const waits = { quota: [15000, 30000, 60000], network: [2000, 5000, 10000], timeout: [2000, 5000], unknown: [3000] };
+    let attempt = 0;
+    for (;;) {
+      if (foreground && token !== this.token) throw new DOMException('Aborted', 'AbortError');
+      try {
+        const res = await synthesize({ key: params.key, region: params.region, ssml, signal });
+        const marks = res.marks.length ? res.marks : this._fakeMarks(sentences, plan.start, res.duration);
+        const entry = {
+          key, bookId: this.book.id, ch: plan.ch, start: plan.start, end: plan.end,
+          blob: res.blob, marks, size: res.blob.size,
+        };
+        // Cache; failures (quota exceeded on disk) must not break playback.
+        db.putAudio(entry)
+          .then(() => db.evictAudio(params.cacheMB * 1024 * 1024, new Set([key, this.current?.entry?.key])))
+          .catch((e) => console.warn('Audio cache write failed', e));
+        return entry;
+      } catch (e) {
+        if (e?.name === 'AbortError') throw e;
+        const list = e instanceof TtsError && e.retryable ? waits[e.kind] || [] : [];
+        if (attempt >= list.length) throw e;
+        const wait = list[attempt++];
+        if (foreground) this._emit('status', { message: `${e.message} Retrying in ${Math.round(wait / 1000)}s…` });
+        await sleep(wait);
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      }
+    }
+  }
+
+  /** If Azure returned no bookmarks, spread sentences over the duration by length. */
+  _fakeMarks(sentences, startIndex, duration) {
+    const total = sentences.reduce((n, s) => n + s.length, 0) || 1;
+    let acc = 0;
+    return sentences.map((s, i) => {
+      const t = (acc / total) * (duration || 0);
+      acc += s.length;
+      return { i: startIndex + i, t };
+    });
+  }
+
+  _prefetchAfter(plan) {
+    const params = this._params();
+    const depth = Math.max(0, Math.min(3, params.prefetch | 0));
+    const wanted = [];
+    let p = plan;
+    for (let k = 0; k < depth; k++) {
+      p = this._nextPlan(p, params);
+      if (!p) break;
+      wanted.push({ plan: p, key: this._key(p.ch, p.start, p.end, params) });
+    }
+    const keep = new Set(wanted.map((w) => w.key));
+    for (const [key, pf] of this.prefetched) {
+      if (!keep.has(key) && key !== this.current?.entry?.key) {
+        pf.controller.abort();
+        this.prefetched.delete(key);
+      }
+    }
+    // Fetch sequentially so the free tier is not hit with parallel requests.
+    const run = async () => {
+      for (const w of wanted) {
+        if (this.prefetched.has(w.key)) {
+          try { await this.prefetched.get(w.key).promise; } catch { return; }
+          continue;
+        }
+        const controller = new AbortController();
+        const rec = { controller, entry: null, promise: null };
+        rec.promise = (async () => {
+          const cached = await db.getAudio(w.key).catch(() => null);
+          const entry = cached || await this._synthWithRetry(w.plan, params, w.key, 0, false, controller.signal);
+          rec.entry = entry;
+          return entry;
+        })();
+        rec.promise.catch(() => {});
+        this.prefetched.set(w.key, rec);
+        try {
+          await rec.promise;
+        } catch (e) {
+          // Leave it out of the map so a later attempt can retry it.
+          if (this.prefetched.get(w.key) === rec) this.prefetched.delete(w.key);
+          if (e?.name !== 'AbortError') this._emit('status', { message: `Preloading failed: ${e.message}` });
+          return;
+        }
+      }
+    };
+    run();
+  }
+
+  _clearPrefetch() {
+    for (const pf of this.prefetched.values()) pf.controller.abort();
+    this.prefetched.clear();
+  }
+
+  // ------------------------------------------------------------ playback
+
+  _setCurrent(cur) {
+    if (this.current?.url) URL.revokeObjectURL(this.current.url);
+    this.current = cur;
+  }
+
+  _playEntry(entry, plan, startSentence, token) {
+    const a = this.audio;
+    const url = URL.createObjectURL(entry.blob);
+    this._setCurrent({ entry, plan, url });
+    this.bridging = false;
+    this.waitingNext = null;
+    a.loop = false;
+    a.src = url;
+    const startAt = startSentence > plan.start ? this._timeOf(entry, startSentence) || 0 : 0;
+    const begin = () => {
+      if (token !== this.token) return;
+      if (startAt > 0) {
+        try { a.currentTime = startAt; } catch { /* ignore */ }
+      }
+    };
+    if (startAt > 0) {
+      if (a.readyState >= 1) begin();
+      else a.addEventListener('loadedmetadata', begin, { once: true });
+      // Some WebKit builds ignore a seek made at loadedmetadata; try again once playable.
+      a.addEventListener('canplay', () => {
+        if (token === this.token && this.current?.url === url && a.currentTime < startAt - 0.5) begin();
+      }, { once: true });
+    }
+    this.pos = { ch: plan.ch, s: startSentence };
+    this._updateMediaMetadata(plan.ch);
+    const p = a.play();
+    if (p) {
+      p.then(() => { if (token === this.token) this._setState('playing'); })
+        .catch((e) => { if (token === this.token) this._playRejected(e); });
+    }
+    this._setState('playing');
+    this._prefetchAfter(plan);
+  }
+
+  _playRejected(e) {
+    if (e?.name === 'AbortError') return; // src changed while starting; harmless
+    // NotAllowedError: iOS wants a tap. Keep everything, ask the user to tap play.
+    this.error = new TtsError('unknown', 'Playback was blocked by the browser. Tap Play to continue.');
+    this._setState('paused');
+    this._emit('status', { message: this.error.message });
+  }
+
+  _isSilent() {
+    return this.audio.src === this.silentUrl;
+  }
+
+  _startBridge() {
+    if (!this.unlocked) return;
+    const a = this.audio;
+    this.bridging = true;
+    a.loop = true;
+    if (!this._isSilent()) a.src = this.silentUrl;
+    if (a.paused) a.play().catch(() => {});
+  }
+
+  _onEnded() {
+    if (this.bridging || !this.current) return;
+    const token = this.token;
+    const params = this._params();
+    const next = this._nextPlan(this.current.plan, params);
+    if (!next) {
+      this._setState('idle');
+      this._emit('finished', {});
+      return;
+    }
+    const key = this._key(next.ch, next.start, next.end, params);
+    const ready = this._readyPrefetch(key);
+    if (ready) {
+      // Synchronous switch inside the 'ended' handler: no network, no await.
+      this._playEntry(ready, next, next.start, token);
+      return;
+    }
+    // Not ready: bridge with silence and wait.
+    this.pos = { ch: next.ch, s: next.start };
+    this._emit('position', { ch: next.ch, s: next.start, seek: false });
+    this.waitingNext = next;
+    this._setState('loading');
+    this._startBridge();
+    this._getEntry(next, params, token, true).then((entry) => {
+      if (token !== this.token || this.waitingNext !== next) return;
+      this._playEntry(entry, next, next.start, token);
+    }).catch((e) => {
+      if (token !== this.token || e?.name === 'AbortError') return;
+      this._fail(e);
+    });
+  }
+
+  _fail(e) {
+    this.bridging = false;
+    try { this.audio.pause(); } catch { /* ignore */ }
+    this.error = e instanceof TtsError ? e : new TtsError('unknown', e?.message || String(e));
+    console.error('Playback error', e);
+    this._setState('error');
+  }
+
+  _timeOf(entry, s) {
+    const m = entry.marks.find((x) => x.i === s);
+    return m ? m.t : null;
+  }
+
+  _sentenceAt(entry, t) {
+    const marks = entry.marks;
+    let lo = 0, hi = marks.length - 1, ans = marks.length ? marks[0].i : entry.start;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (marks[mid].t <= t + 0.08) { ans = marks[mid].i; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans;
+  }
+
+  _bindAudio() {
+    const a = this.audio;
+    a.preload = 'auto';
+    a.addEventListener('timeupdate', () => {
+      if (this.bridging || !this.current || this.state === 'loading') return;
+      const s = this._sentenceAt(this.current.entry, a.currentTime);
+      if (!this.pos || this.pos.s !== s || this.pos.ch !== this.current.plan.ch) {
+        this.pos = { ch: this.current.plan.ch, s };
+        this._emit('position', { ch: this.pos.ch, s, seek: false });
+      }
+      this._updatePositionState();
+    });
+    a.addEventListener('ended', () => this._onEnded());
+    a.addEventListener('play', () => { this.unlocked = true; });
+    a.addEventListener('pause', () => {
+      // System pause (control center, interruption) while we think we're playing.
+      if (!this.bridging && this.state === 'playing' && !a.ended) this._setState('paused');
+    });
+    a.addEventListener('playing', () => {
+      if (!this.bridging && this.state !== 'playing' && this.current) this._setState('playing');
+    });
+    a.addEventListener('error', () => {
+      if (this.bridging || !this.current) return;
+      const key = this.current.entry.key;
+      db.del('audio', key).catch(() => {});
+      this._fail(new TtsError('unknown', 'The audio for this part could not be decoded. Tap Retry.'));
+    });
+  }
+
+  // ------------------------------------------------------------ media session
+
+  _bindMediaSession() {
+    if (!('mediaSession' in navigator)) return;
+    const ms = navigator.mediaSession;
+    const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported */ } };
+    set('play', () => this.toggle());
+    set('pause', () => this.pause());
+    set('stop', () => this.pause());
+    set('previoustrack', () => this.skipSegment(-1));
+    set('nexttrack', () => this.skipSegment(1));
+    set('seekbackward', () => this.skipSentence(-1));
+    set('seekforward', () => this.skipSentence(1));
+  }
+
+  _updateMediaMetadata(ch) {
+    if (!('mediaSession' in navigator) || !this.book || !window.MediaMetadata) return;
+    const title = this.chapterTitles?.[ch] || this.book.title;
+    const md = navigator.mediaSession.metadata;
+    if (md && md.title === title && md.album === this.book.title) return;
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist: this.book.author || '',
+      album: this.book.title,
+      artwork: [{ src: 'icon.svg', sizes: 'any', type: 'image/svg+xml' }],
+    });
+  }
+
+  _updatePositionState() {
+    const ms = navigator.mediaSession;
+    if (!ms?.setPositionState) return;
+    const d = this.audio.duration;
+    if (!isFinite(d) || d <= 0) return;
+    try { ms.setPositionState({ duration: d, position: Math.min(this.audio.currentTime, d), playbackRate: 1 }); } catch { /* ignore */ }
+  }
+
+  // ------------------------------------------------------------ events
+
+  _setState(state) {
+    if (state === 'playing' || state === 'loading') this.error = null;
+    this.state = state;
+    if ('mediaSession' in navigator) {
+      navigator.mediaSession.playbackState = state === 'playing' || state === 'loading' ? 'playing' : (state === 'paused' ? 'paused' : 'none');
+    }
+    this._emit('state', { state, error: this.error });
+  }
+
+  _emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+}
