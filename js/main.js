@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=37';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=37';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=37';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=37';
-import { normalizeLang, hash, langName } from './text.js?v=37';
-import { Player } from './player.js?v=37';
-import * as covers from './covers.js?v=37';
-import * as sync from './sync.js?v=37';
-import { ReaderView } from './reader.js?v=37';
+import * as db from './db.js?v=38';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=38';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=38';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=38';
+import { normalizeLang, hash, langName } from './text.js?v=38';
+import { Player } from './player.js?v=38';
+import * as covers from './covers.js?v=38';
+import * as sync from './sync.js?v=38';
+import { ReaderView } from './reader.js?v=38';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order

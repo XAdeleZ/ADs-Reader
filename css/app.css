@@ -211,9 +211,15 @@ dialog.pop[open] { animation: pop-in 0.14s ease-out; }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
 dialog.pop-list { padding: 4px 0; }
 .pop-scroll { margin: 0; padding: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-radius: 14px; }
-dialog.pop-list .toc-list li { padding: 10px 16px; }
-dialog.pop-list .toc-list li:last-child { border-bottom: 0; }
-dialog.pop-list .toc-list li.current { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+/* Like a book's contents page: separators inset from both edges, and the
+   current chapter as a rounded highlight with no lines touching it. */
+dialog.pop-list .toc-list { padding: 4px 6px; }
+dialog.pop-list .toc-list li { position: relative; padding: 11px 12px; border-bottom: 0; border-radius: 9px; }
+dialog.pop-list .toc-list li + li::before {
+  content: ''; position: absolute; top: 0; left: 12px; right: 12px; height: 1px; background: var(--line);
+}
+dialog.pop-list .toc-list li.current::before, dialog.pop-list .toc-list li.current + li::before { display: none; }
+dialog.pop-list .toc-list li.current { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 dialog.pop section { padding: 10px 0; border-bottom: 1px solid var(--line); }
 dialog.pop section:last-child { border-bottom: 0; }
 dialog.pop h3 { font-size: 0.8em; margin: 2px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
