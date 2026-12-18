@@ -16,8 +16,11 @@ Made for iPad (Chrome/Safari, WebKit), including Split View and background playb
   next one is synthesized and cached in IndexedDB, so the switch at the end needs no network.
 - If the next segment is not ready yet, a silent clip loops on the same element so iOS
   keeps the audio session alive until the real audio arrives.
+- Pausing switches to that silent loop for up to 20 minutes instead of stopping the
+  element ("soft pause"): iOS home-screen apps cannot start audio again from the
+  background, so this is what lets the lock screen / Control Center resume playback.
 - Audio is cached in IndexedDB (size cap in Settings), so re-listening costs nothing.
-- MediaSession: play/pause, previous/next segment, back/forward one sentence.
+- MediaSession: play/pause, previous/next chapter, back/forward one sentence, book cover as artwork.
 - Optional sync: reading progress and settings are saved automatically to a private GitHub gist
   (fine-grained token with "Gists: Read and write"). The Azure key and the books are never uploaded.
 

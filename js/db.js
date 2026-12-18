@@ -1,10 +1,11 @@
 // IndexedDB wrapper.
 // Stores:
-//   books    - book metadata (no content)            key: id
-//   content  - parsed chapters/blocks/sentences       key: id (same as book id)
-//   files    - original uploaded file (Blob)          key: id
-//   progress - reading position per book              key: bookId
-//   audio    - synthesized audio cache (Blob + marks) key: key; indexes: bookId, lastUsed
+//   books    - book metadata (no content)              key: id
+//   content  - parsed chapters/blocks/sentences         key: id (same as book id)
+//   files    - original uploaded file (Blob)            key: id
+//   progress - reading position per book                key: bookId
+//   covers   - shelf thumbnail + media artwork (bytes)  key: id
+//   audio    - synthesized audio cache (bytes + marks)  key: key; indexes: bookId, lastUsed
 
 const DB_NAME = 'ads-reader';
 const DB_VERSION = 2; // 2: covers store
@@ -87,8 +88,7 @@ export async function addBook(meta, content, file) {
 
 export async function deleteBook(id) {
   await tx(['books', 'content', 'files', 'progress', 'covers'], 'readwrite', (t) => {
-    for (const s of ['books', 'content', 'files', 'covers']) t.objectStore(s).delete(id);
-    t.objectStore('progress').delete(id);
+    for (const s of ['books', 'content', 'files', 'progress', 'covers']) t.objectStore(s).delete(id);
   });
   await clearAudio(id);
 }
@@ -100,27 +100,16 @@ export async function deleteBook(id) {
 // been in the background), and <audio> then fails with a decode error.
 // A fresh in-memory Blob is built from the bytes on every read.
 
-/** Returns { ...record, blob } or null. Unreadable legacy records are deleted. */
+/** Returns { ...record, blob } or null. Empty or unreadable records are deleted. */
 export async function getAudio(key) {
   const rec = await get('audio', key);
   if (!rec) return null;
-  let data = rec.data;
-  if (!data && rec.blob) {
-    // Legacy record from an older version: check that the Blob is still readable.
-    try {
-      data = await rec.blob.arrayBuffer();
-    } catch {
-      del('audio', key).catch(() => {});
-      return null;
-    }
-  }
+  const { data, ...meta } = rec;
   if (!data || !data.byteLength) {
     del('audio', key).catch(() => {});
     return null;
   }
-  const { blob: _legacy, data: _d, ...meta } = rec;
-  const stored = { ...meta, data, lastUsed: Date.now() };
-  put('audio', stored).catch(() => {}); // LRU touch (and migrates legacy records)
+  put('audio', { ...rec, lastUsed: Date.now() }).catch(() => {}); // LRU touch
   return { ...meta, blob: new Blob([data], { type: rec.type || 'audio/mpeg' }) };
 }
 

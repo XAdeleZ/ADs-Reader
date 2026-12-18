@@ -7,8 +7,8 @@
 // - Pushes are debounced; failures are retried quietly and only reported when
 //   sync has been failing for days.
 
-import * as db from './db.js?v=43';
-import { getSettings, replaceSettings } from './settings.js?v=43';
+import * as db from './db.js?v=44';
+import { getSettings, replaceSettings } from './settings.js?v=44';
 
 const TOKEN_KEY = 'ads.githubToken';
 const GIST_KEY = 'ads.gistId';
@@ -230,13 +230,9 @@ export async function connect(token) {
   localStorage.removeItem(GIST_KEY);
   pulled = false;
   remote = null;
-  try {
-    const changed = await pull();
-    await pushNow();
-    return changed;
-  } catch (e) {
-    throw e;
-  }
+  const changed = await pull();
+  await pushNow();
+  return changed;
 }
 
 /** Forget the token on this device. The gist itself is kept. */

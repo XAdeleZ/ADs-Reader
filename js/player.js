@@ -1,6 +1,6 @@
 // Long-form player.
 //
-// Design (see README for the reasoning):
+// Design:
 // - Each chapter is cut into deterministic segments of ~N seconds of speech.
 //   One segment = one Azure request = one MP3 blob, with a bookmark before every
 //   sentence so we know when each sentence starts in the audio.
@@ -9,12 +9,14 @@
 //   IndexedDB, so the switch on 'ended' is synchronous and needs no network.
 // - If the next segment is not ready yet, a short silent clip loops on the same
 //   element so iOS keeps the page's audio session (and our JS) alive.
+// - Pausing also switches to that silent loop for a while ("soft pause"), so
+//   the lock screen / Control Center can resume playback from the background.
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=43';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=43';
-import { estimateSeconds, hash } from './text.js?v=43';
+import * as db from './db.js?v=44';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=44';
+import { estimateSeconds, hash } from './text.js?v=44';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -40,7 +42,8 @@ const SOFT_PAUSE_MS = 20 * 60 * 1000; // keep the session alive this long while 
 export class Player extends EventTarget {
   /**
    * @param {HTMLAudioElement} audio
-   * @param {() => {key, region, voice, locale, rate, pitch, prefetch, segmentSeconds, cacheMB}} getParams
+   * @param {(book) => {key, region, voice, locale, rate, pitch, prefetch, segmentSeconds, cacheMB}} getParams
+   *   Current synthesis settings for a book; read again before every request.
    */
   constructor(audio, getParams) {
     super();
@@ -51,6 +54,7 @@ export class Player extends EventTarget {
 
     this.book = null;        // book meta
     this.sentences = [];     // per chapter: flat sentence arrays
+    this.chapterTitles = []; // per chapter: title (for the media controls)
     this.bounds = [];        // per chapter: cached segment bounds [{start, end}]
     this.boundsSig = '';     // params signature the bounds were computed with
 
@@ -62,6 +66,11 @@ export class Player extends EventTarget {
     this.bridging = false;   // silent filler is playing
     this.prefetched = new Map(); // key -> { promise, entry?, controller }
     this.waitingNext = null; // plan we are waiting for while bridging
+    this.softPaused = false; // paused, with the silent loop keeping the session alive
+    this._softTimer = null;  // turns a soft pause into a real one after SOFT_PAUSE_MS
+    this._recoverKey = null; // segment already re-synthesized once after a decode error
+    this.artwork = null;     // cover (data URL) for the media controls
+    this._artShown = null;   // artwork currently set in MediaMetadata
 
     this._bindAudio();
     this._bindMediaSession();
@@ -159,57 +168,16 @@ export class Player extends EventTarget {
 
   pause() {
     if (this.state === 'loading') {
-      // Cancel the pending start; keep position.
+      // Cancel the pending start; keep position. The element holds the silent
+      // bridge clip now, so drop the old entry: resuming restarts from this.pos.
       this.token++;
       this.waitingNext = null;
       this.bridging = false;
       try { this.audio.pause(); } catch { /* ignore */ }
-      // The element holds the silent bridge clip now, so drop the old entry:
-      // resuming will restart from this.pos.
       this._setCurrent(null);
-      this._softPause();
-      this._setState('paused');
-      return;
     }
     this._softPause();
     this._setState('paused');
-  }
-
-  /**
-   * Pause without stopping the element. iOS (notably home-screen web apps)
-   * does not let a page start audio again from the background once it has
-   * really paused: the lock-screen Play button would only work after
-   * returning to the app. So "pause" switches to a silent loop instead; the
-   * element keeps playing and resuming is just a source switch, like moving
-   * to the next segment. After a while it really pauses to save battery.
-   */
-  _softPause() {
-    const a = this.audio;
-    clearTimeout(this._softTimer);
-    if (!this.unlocked) {
-      try { a.pause(); } catch { /* ignore */ }
-      return;
-    }
-    this.softPaused = true;
-    this.bridging = true;
-    a.loop = true;
-    if (!this._isSilent()) a.src = this.silentUrl;
-    if (a.paused) a.play().catch(() => {});
-    this._softTimer = setTimeout(() => {
-      if (this.softPaused) { try { a.pause(); } catch { /* ignore */ } }
-    }, SOFT_PAUSE_MS);
-  }
-
-  _endSoftPause() {
-    clearTimeout(this._softTimer);
-    this.softPaused = false;
-  }
-
-  /** Is the saved position inside the segment we hold? (It moves when the
-   *  user changes chapter or sentence while paused.) */
-  _posInCurrent() {
-    const c = this.current;
-    return !!(c && this.pos && this.pos.ch === c.plan.ch && this.pos.s >= c.plan.start && this.pos.s < c.plan.end);
   }
 
   resume() {
@@ -461,6 +429,43 @@ export class Player extends EventTarget {
 
   // ------------------------------------------------------------ playback
 
+  /**
+   * Pause without stopping the element. iOS (notably home-screen web apps)
+   * does not let a page start audio again from the background once it has
+   * really paused: the lock-screen Play button would only work after
+   * returning to the app. So "pause" switches to a silent loop instead; the
+   * element keeps playing and resuming is just a source switch, like moving
+   * to the next segment. After a while it really pauses to save battery.
+   */
+  _softPause() {
+    const a = this.audio;
+    clearTimeout(this._softTimer);
+    if (!this.unlocked) {
+      try { a.pause(); } catch { /* ignore */ }
+      return;
+    }
+    this.softPaused = true;
+    this.bridging = true;
+    a.loop = true;
+    if (!this._isSilent()) a.src = this.silentUrl;
+    if (a.paused) a.play().catch(() => {});
+    this._softTimer = setTimeout(() => {
+      if (this.softPaused) { try { a.pause(); } catch { /* ignore */ } }
+    }, SOFT_PAUSE_MS);
+  }
+
+  _endSoftPause() {
+    clearTimeout(this._softTimer);
+    this.softPaused = false;
+  }
+
+  /** Is the saved position inside the segment we hold? (It moves when the
+   *  user changes chapter or sentence while paused.) */
+  _posInCurrent() {
+    const c = this.current;
+    return !!(c && this.pos && this.pos.ch === c.plan.ch && this.pos.s >= c.plan.start && this.pos.s < c.plan.end);
+  }
+
   _setCurrent(cur) {
     if (this.current?.url) URL.revokeObjectURL(this.current.url);
     this.current = cur;
@@ -642,7 +647,7 @@ export class Player extends EventTarget {
     set('pause', () => this.toggle());
     set('stop', () => this.pause());
     // Chapter switching needs the reader view, so main.js handles it.
-    const chapter = (n) => this.dispatchEvent(new CustomEvent('skipchapter', { detail: n }));
+    const chapter = (n) => this._emit('skipchapter', n);
     set('previoustrack', () => chapter(-1));
     set('nexttrack', () => chapter(1));
     set('seekbackward', () => this.skipSentence(-1));

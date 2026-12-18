@@ -1,12 +1,14 @@
 // Book parsers. Both produce the same structure:
 //   {
-//     meta:    { title, author, lang (tag or ''), format },
+//     meta:    { title, author, lang (locale), format, declaredLang? (EPUB), cover? (EPUB: Blob or null) },
 //     chapters: [{ title, blocks: [{ t: 'h'|'p', s: [sentence, ...] }] }]
 //   }
 // Sentences keep trailing whitespace so they can be rendered back verbatim.
 
-import { splitSentences, detectLang, normalizeLang } from './text.js?v=43';
+import { splitSentences, detectLang, normalizeLang } from './text.js?v=44';
 
+// Stored with each book (book.parserVersion): bump when parsing changes in a
+// way that makes re-importing worthwhile.
 export const PARSER_VERSION = 1;
 
 // ---------------------------------------------------------------- helpers
@@ -189,7 +191,7 @@ async function findCover(zip, opf, opfDir, manifest, spine) {
   if (!item) {
     const metaCover = byLocalName(opf, 'meta').find((m) => m.getAttribute('name') === 'cover')?.getAttribute('content');
     item = manifest.find((m) => m.id === metaCover && isImg(m))
-      || manifest.find((m) => isImg(m) && /(^|[\/_-])cover/i.test(m.href) );
+      || manifest.find((m) => isImg(m) && /(^|[\/_-])cover/i.test(m.href));
   }
   if (item) return asBlob(resolvePath(opfDir, item.href), item.type);
 
@@ -213,17 +215,36 @@ async function findCover(zip, opf, opfDir, manifest, spine) {
   return null;
 }
 
+/** Locate and parse the package document (OPF) of an opened EPUB. */
+async function openPackage(zip) {
+  const container = zipFile(zip, 'META-INF/container.xml');
+  if (!container) throw new Error('EPUB is missing META-INF/container.xml.');
+  const cdoc = parseXml(await container.async('string'), 'application/xml');
+  const opfPath = cdoc && byLocalName(cdoc, 'rootfile')[0]?.getAttribute('full-path');
+  if (!opfPath) throw new Error('EPUB container does not point to a package file.');
+  const opfFile = zipFile(zip, opfPath);
+  if (!opfFile) throw new Error(`EPUB package file not found: ${opfPath}`);
+  const opf = parseXml(await opfFile.async('string'), 'application/xml');
+  if (!opf) throw new Error('EPUB package file is not valid XML.');
+  return { opf, opfDir: dirOf(opfPath) };
+}
+
+/** Manifest items of a package document, plus a lookup by id. */
+function readManifest(opf) {
+  const manifest = byLocalName(opf, 'item').map((el) => ({
+    id: el.getAttribute('id'),
+    href: el.getAttribute('href'),
+    type: el.getAttribute('media-type'),
+    properties: el.getAttribute('properties'),
+  }));
+  return { manifest, byId: new Map(manifest.map((m) => [m.id, m])) };
+}
+
 /** Cover of an EPUB file (used to add covers to books imported before covers existed). */
 export async function extractEpubCover(file) {
   const zip = await window.JSZip.loadAsync(file);
-  const cdoc = parseXml(await zipFile(zip, 'META-INF/container.xml').async('string'), 'application/xml');
-  const opfPath = byLocalName(cdoc, 'rootfile')[0].getAttribute('full-path');
-  const opf = parseXml(await zipFile(zip, opfPath).async('string'), 'application/xml');
-  const opfDir = dirOf(opfPath);
-  const manifest = byLocalName(opf, 'item').map((el) => ({
-    id: el.getAttribute('id'), href: el.getAttribute('href'), type: el.getAttribute('media-type'), properties: el.getAttribute('properties'),
-  }));
-  const byId = new Map(manifest.map((m) => [m.id, m]));
+  const { opf, opfDir } = await openPackage(zip);
+  const { manifest, byId } = readManifest(opf);
   const spine = byLocalName(opf, 'itemref').map((el) => byId.get(el.getAttribute('idref'))).filter(Boolean);
   return findCover(zip, opf, opfDir, manifest, spine);
 }
@@ -236,29 +257,15 @@ export async function parseEpub(file, onProgress = () => {}) {
   } catch (e) {
     throw new Error('This file is not a valid EPUB (zip) archive.');
   }
-  const container = zipFile(zip, 'META-INF/container.xml');
-  if (!container) throw new Error('EPUB is missing META-INF/container.xml.');
-  const cdoc = parseXml(await container.async('string'), 'application/xml');
-  const opfPath = cdoc && byLocalName(cdoc, 'rootfile')[0]?.getAttribute('full-path');
-  if (!opfPath) throw new Error('EPUB container does not point to a package file.');
-  const opfFile = zipFile(zip, opfPath);
-  if (!opfFile) throw new Error(`EPUB package file not found: ${opfPath}`);
-  const opf = parseXml(await opfFile.async('string'), 'application/xml');
-  if (!opf) throw new Error('EPUB package file is not valid XML.');
-  const opfDir = dirOf(opfPath);
+  const { opf, opfDir } = await openPackage(zip);
 
   const dc = (name) => byLocalName(opf, name)[0]?.textContent.trim() || '';
   const title = dc('title') || file.name.replace(/\.epub$/i, '');
   const author = dc('creator');
   const declaredLang = dc('language');
 
-  const manifest = byLocalName(opf, 'item').map((el) => ({
-    id: el.getAttribute('id'),
-    href: el.getAttribute('href'),
-    type: el.getAttribute('media-type'),
-    properties: el.getAttribute('properties'),
-  }));
-  const byId = new Map(manifest.map((m) => [m.id, m]));
+  const { manifest, byId } = readManifest(opf);
+  // Reading order: linear content documents only.
   const spine = byLocalName(opf, 'itemref')
     .filter((el) => el.getAttribute('linear') !== 'no')
     .map((el) => byId.get(el.getAttribute('idref')))

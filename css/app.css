@@ -14,31 +14,29 @@
   color-scheme: light dark;
 }
 :root[data-theme="dark"] {
-    --bg: #161616;
-    --fg: #e8e6e3;
-    --muted: #9a9893;
-    --line: #2d2c2a;
-    --panel: #1f1f1f;
-    --accent: #6cc3a8;
-    --accent-fg: #0b1a15;
-    --hl: #4a3f12;
-    --hl-line: #b8962a;
-    --danger: #ff8a80;
-    color-scheme: dark;
+  --bg: #161616;
+  --fg: #e8e6e3;
+  --muted: #9a9893;
+  --line: #2d2c2a;
+  --panel: #1f1f1f;
+  --accent: #6cc3a8;
+  --accent-fg: #0b1a15;
+  --hl: #4a3f12;
+  --hl-line: #b8962a;
+  --danger: #ff8a80;
+  color-scheme: dark;
 }
 :root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
 /* Pin the document: only inner panes scroll. On iOS the whole page can
    otherwise be pushed up (keyboard, scrollIntoView) and stay there. */
-html, body { position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
+html, body { height: 100%; margin: 0; position: fixed; inset: 0; overflow: hidden; overscroll-behavior: none; }
 body {
   background: var(--bg);
   color: var(--fg);
   font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", "Noto Sans CJK SC", sans-serif;
   -webkit-text-size-adjust: 100%;
-  overflow: hidden;
 }
 [hidden] { display: none !important; }
 button, input, select { font: inherit; color: inherit; }
@@ -123,6 +121,7 @@ button, input, select { font: inherit; color: inherit; }
 .empty { text-align: center; color: var(--muted); padding: 40px 20px; }
 
 /* ---------- reader ---------- */
+#reader-view { position: relative; }
 #reader-scroll {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   /* Side margins grow with the width: ~20px in a narrow split view, ~42px on a portrait iPad. */
@@ -145,6 +144,13 @@ button, input, select { font: inherit; color: inherit; }
 .s.cur { background: var(--hl); box-shadow: 0 0 0 2px var(--hl); animation: hl-in 0.15s ease-out; }
 @keyframes hl-in { from { background-color: transparent; box-shadow: 0 0 0 2px transparent; } }
 
+/* Soft edge under the reader's top bar instead of a hard cut. */
+.top-fade { flex: none; height: 0; position: relative; z-index: 2; pointer-events: none; }
+.top-fade::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 20px;
+  background: linear-gradient(var(--bg), transparent);
+}
+
 .follow {
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: calc(120px + var(--safe-b)); z-index: 5;
@@ -152,8 +158,8 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--accent); color: var(--accent-fg); box-shadow: 0 2px 8px rgba(0,0,0,0.2);
   white-space: nowrap; font-size: 0.9em; max-width: calc(100% - 24px);
 }
-#reader-view { position: relative; }
 
+/* Error / retry bar above the player. */
 .status {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 8px 12px; background: var(--hl); border-top: 1px solid var(--hl-line);
@@ -173,25 +179,19 @@ button, input, select { font: inherit; color: inherit; }
   min-width: 56px; min-height: 56px; border-radius: 50%;
   background: var(--accent); color: var(--accent-fg); font-size: 1.4em; margin: 0 6px;
 }
+/* Corner labels ("Synthesizing…", percentage) float over the bar. */
 .player-corner {
   position: absolute; top: 10px; font-size: 0.78em; line-height: 1; color: var(--muted);
   white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums;
 }
 .player-corner.left { left: 14px; }
 .player-corner.right { right: 14px; }
-.player-corner[hidden] { display: none; }
 .player-corner .spin {
   display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: -1px;
   border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%;
   animation: spin 0.9s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-/* Soft edge under the reader's top bar instead of a hard cut. */
-.top-fade { flex: none; height: 0; position: relative; z-index: 2; pointer-events: none; }
-.top-fade::after {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 20px;
-  background: linear-gradient(var(--bg), transparent);
-}
 
 /* ---------- dialogs (bottom sheets) ----------
    Plain block layout on purpose: flex-column sizing inside an auto-height
@@ -209,54 +209,10 @@ dialog.sheet {
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
 }
-/* ---------- Aa popover ---------- */
-dialog.pop {
-  position: fixed; inset: auto; margin: 0; padding: 4px 14px 10px;
-  border: 1px solid var(--line); border-radius: 14px;
-  background: var(--panel); color: var(--fg);
-  box-shadow: 0 8px 30px rgba(0,0,0,0.22);
-  overflow: visible;
-}
-dialog.pop::backdrop { background: transparent; }
+dialog::backdrop { background: rgba(0,0,0,0.35); }
 /* Dialogs take focus themselves when opened (see showModal in main.js), so
    no button inside gets a focus ring; the dialog itself shows none. */
 dialog:focus, dialog:focus-visible, .pop-scroll:focus, .pop-scroll:focus-visible { outline: none; }
-dialog.pop::before { /* arrow */
-  content: ''; position: absolute; top: -7px; left: calc(var(--arrow-x, 50%) - 7px);
-  width: 12px; height: 12px; transform: rotate(45deg);
-  background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line);
-}
-dialog.pop[open] { animation: pop-in 0.14s ease-out; }
-@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
-dialog.pop-list { padding: 4px 0; }
-.pop-scroll { margin: 0; padding: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-radius: 14px; }
-/* Like a book's contents page: separators inset from both edges, and the
-   current chapter as a rounded highlight with no lines touching it. */
-dialog.pop-list .toc-list { padding: 4px 6px; }
-dialog.pop-list .toc-list li { position: relative; padding: 11px 12px; border-bottom: 0; border-radius: 9px; }
-dialog.pop-list .toc-list li + li::before {
-  content: ''; position: absolute; top: 0; left: 12px; right: 12px; height: 1px; background: var(--line);
-}
-dialog.pop-list .toc-list li.current::before, dialog.pop-list .toc-list li.current + li::before { display: none; }
-dialog.pop-list .toc-list li.current { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-dialog.pop section { padding: 10px 0; border-bottom: 1px solid var(--line); }
-dialog.pop section:last-child { border-bottom: 0; }
-dialog.pop h3 { font-size: 0.8em; margin: 2px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-dialog.pop .field { margin: 6px 0; }
-.font-row { display: flex; align-items: center; gap: 10px; }
-.font-row input { flex: 1; min-width: 0; accent-color: var(--accent); }
-.font-a { font-family: Georgia, serif; color: var(--fg); line-height: 1; }
-.small-a { font-size: 14px; }
-.big-a { font-size: 24px; }
-.segmented { display: flex; margin-top: 12px; padding: 2px; border-radius: 9px; background: var(--line); }
-.segmented button {
-  flex: 1; border: 0; background: none; color: var(--fg); font: inherit; font-size: 0.9em;
-  padding: 6px 0; border-radius: 7px; cursor: pointer;
-}
-.segmented button[aria-checked="true"] { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,0.18); font-weight: 600; }
-:root[data-theme="dark"] .segmented { background: #161616; }
-:root[data-theme="dark"] .segmented button[aria-checked="true"] { background: #3a3a3a; }
-dialog::backdrop { background: rgba(0,0,0,0.35); }
 @media (max-width: 600px) {
   dialog.sheet { margin: auto 0 0; width: 100vw; border-radius: 14px 14px 0 0; max-height: 92vh; max-height: 92dvh; }
 }
@@ -264,7 +220,6 @@ dialog::backdrop { background: rgba(0,0,0,0.35); }
   display: flex; align-items: center; justify-content: space-between;
   height: 58px; padding: 0 14px; margin: 0;
   border-bottom: 1px solid var(--line);
-  position: sticky; top: 0; z-index: 3; background: var(--panel);
 }
 .sheet-head h2 { font-size: 1.1em; margin: 0; }
 .sheet-body { padding: 6px 14px calc(16px + var(--safe-b)); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
@@ -287,7 +242,7 @@ input[type=range] { width: 100%; }
 .sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; background: var(--panel); }
 .sheet-filters select { width: auto; flex: 1 1 8em; }
 .sheet-filters input[type=search] { flex: 2 1 10em; width: auto; }
-.voice-list, .toc-list { list-style: none; margin: 0; }
+.voice-list { list-style: none; margin: 0; }
 .voice-list li { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .voice-list .v-main { flex: 1; min-width: 0; }
 .voice-list .v-sub { font-size: 0.8em; color: var(--muted); overflow-wrap: anywhere; }
@@ -296,9 +251,54 @@ input[type=range] { width: 100%; }
 .voice-list .star { border: none; background: none; padding: 4px; min-width: 32px; font-size: 1.25em; line-height: 1; color: var(--muted); }
 .voice-list .star.on { color: #d9a128; }
 .voice-list .btn.using, .voice-list .btn.using:disabled { opacity: 1; background: none; border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.toc-list li { padding: 12px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
-.toc-list li.current { color: var(--accent); font-weight: 600; }
 
+/* ---------- popovers (Aa, contents) ----------
+   Positioned under their header button by placePopover() in main.js. */
+dialog.pop {
+  position: fixed; inset: auto; margin: 0; padding: 4px 14px 10px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); color: var(--fg);
+  box-shadow: 0 8px 30px rgba(0,0,0,0.22);
+  overflow: visible;
+}
+dialog.pop::backdrop { background: transparent; }
+dialog.pop::before { /* arrow */
+  content: ''; position: absolute; top: -7px; left: calc(var(--arrow-x, 50%) - 7px);
+  width: 12px; height: 12px; transform: rotate(45deg);
+  background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line);
+}
+dialog.pop[open] { animation: pop-in 0.14s ease-out; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+dialog.pop-list { padding: 4px 0; }
+.pop-scroll { margin: 0; padding: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-radius: 14px; }
+/* Contents, like a book's contents page: separators inset from both edges, and
+   the current chapter as a rounded highlight with no lines touching it. */
+.toc-list { list-style: none; margin: 0; padding: 4px 6px; }
+.toc-list li { position: relative; padding: 11px 12px; border-radius: 9px; cursor: pointer; }
+.toc-list li + li::before {
+  content: ''; position: absolute; top: 0; left: 12px; right: 12px; height: 1px; background: var(--line);
+}
+.toc-list li.current::before, .toc-list li.current + li::before { display: none; }
+.toc-list li.current { color: var(--accent); font-weight: 600; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+dialog.pop section { padding: 10px 0; border-bottom: 1px solid var(--line); }
+dialog.pop section:last-child { border-bottom: 0; }
+dialog.pop h3 { font-size: 0.8em; margin: 2px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+dialog.pop .field { margin: 6px 0; }
+.font-row { display: flex; align-items: center; gap: 10px; }
+.font-row input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.font-a { font-family: Georgia, serif; color: var(--fg); line-height: 1; }
+.small-a { font-size: 14px; }
+.big-a { font-size: 24px; }
+.segmented { display: flex; margin-top: 12px; padding: 2px; border-radius: 9px; background: var(--line); }
+.segmented button {
+  flex: 1; border: 0; background: none; color: var(--fg); font: inherit; font-size: 0.9em;
+  padding: 6px 0; border-radius: 7px; cursor: pointer;
+}
+.segmented button[aria-checked="true"] { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,0.18); font-weight: 600; }
+:root[data-theme="dark"] .segmented { background: #161616; }
+:root[data-theme="dark"] .segmented button[aria-checked="true"] { background: #3a3a3a; }
+
+/* ---------- toast & narrow widths ---------- */
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: calc(140px + var(--safe-b)); z-index: 100;

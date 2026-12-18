@@ -1,23 +1,26 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=43';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=43';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=43';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=43';
-import { normalizeLang, hash, langName } from './text.js?v=43';
-import { Player } from './player.js?v=43';
-import * as covers from './covers.js?v=43';
-import * as sync from './sync.js?v=43';
-import { ReaderView } from './reader.js?v=43';
+import * as db from './db.js?v=44';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=44';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=44';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=44';
+import { normalizeLang, hash, langName } from './text.js?v=44';
+import { Player } from './player.js?v=44';
+import * as covers from './covers.js?v=44';
+import * as sync from './sync.js?v=44';
+import { ReaderView } from './reader.js?v=44';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
-const GENDER_LABELS = { Female: 'Female', Male: 'Male', Neutral: 'Neutral' };
 const PREFERRED_DEFAULTS = {
   zh: ['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoxiaoNeural'],
   ja: ['ja-JP-MasaruMultilingualNeural', 'ja-JP-NanamiNeural'],
   en: ['en-US-AvaMultilingualNeural', 'en-US-AndrewMultilingualNeural', 'en-US-JennyNeural'],
 };
+const VOICES_KEY = 'ads.voices'; // cached voice list (localStorage)
+
+/** Number of sentences in a chapter. */
+const sentenceCount = (chapter) => chapter.blocks.reduce((n, b) => n + b.s.length, 0);
 
 // ---------------------------------------------------------------- state
 
@@ -31,7 +34,7 @@ const state = {
 };
 
 function loadCachedVoices() {
-  try { return JSON.parse(localStorage.getItem('ads.voices') || 'null'); } catch { return null; }
+  try { return JSON.parse(localStorage.getItem(VOICES_KEY) || 'null'); } catch { return null; }
 }
 
 // ---------------------------------------------------------------- toast & errors
@@ -44,6 +47,16 @@ function toast(msg, ms = 3500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
+
+window.addEventListener('unhandledrejection', (e) => {
+  console.error(e.reason);
+  if (e.reason?.name !== 'AbortError') toast(`Error: ${e.reason?.message || e.reason}`);
+});
+
+// ---------------------------------------------------------------- dialogs
+
+// Two kinds: bottom sheets (Settings, voice picker) whose body scrolls under a
+// fixed header, and small popovers (Aa, contents) hanging under their button.
 
 // Opening a dialog focuses its first button (Done, Close...), which then shows
 // a focus ring. Focus the dialog itself instead (it has tabindex="-1").
@@ -66,14 +79,41 @@ function fitSheet(dlg) {
   body.style.maxHeight = `${Math.max(120, maxH - top)}px`;
   body.style.minHeight = `${Math.max(0, minH - top)}px`;
 }
+
+// Small popovers (Aa, contents) hanging under their header button.
+const POPOVERS = new Map(); // dialog -> [button, width]
+function placePopover(dlg, btn, width) {
+  POPOVERS.set(dlg, [btn, width]);
+  const r = btn.getBoundingClientRect();
+  const w = Math.min(width, window.innerWidth - 16);
+  const left = Math.max(8, Math.min(r.right - w / 2 - r.width / 2, window.innerWidth - w - 8));
+  dlg.style.width = `${w}px`;
+  dlg.style.left = `${left}px`;
+  dlg.style.top = `${r.bottom + 8}px`;
+  const maxH = window.innerHeight - r.bottom - 16;
+  dlg.style.maxHeight = `${maxH}px`;
+  // A long list scrolls inside, so the arrow (outside the box) stays visible.
+  const scroller = dlg.querySelector('.pop-scroll');
+  if (scroller) scroller.style.maxHeight = `${Math.min(maxH, window.innerHeight * 0.7)}px`;
+  // Point the little arrow at the button.
+  dlg.style.setProperty('--arrow-x', `${r.left + r.width / 2 - left}px`);
+}
+
+// Keep open dialogs fitted to the window (rotation, Split View resizing).
 window.addEventListener('resize', () => {
   for (const d of document.querySelectorAll('dialog.sheet[open]')) fitSheet(d);
+  for (const [dlg, [btn, w]] of POPOVERS) if (dlg.open) placePopover(dlg, btn, w);
 });
 
-window.addEventListener('unhandledrejection', (e) => {
-  console.error(e.reason);
-  if (e.reason?.name !== 'AbortError') toast(`Error: ${e.reason?.message || e.reason}`);
-});
+// Tap outside closes a popover. A backdrop tap targets the dialog itself, and
+// so does a tap on its padding, so check the position too.
+for (const dlg of document.querySelectorAll('dialog.pop')) {
+  dlg.addEventListener('click', (e) => {
+    if (e.target !== dlg) return;
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+  });
+}
 
 // ---------------------------------------------------------------- voices
 
@@ -258,7 +298,7 @@ async function openBook(id) {
   state.content = content;
   let pos = progress ? { ch: progress.ch, s: progress.s } : { ch: 0, s: 0 };
   if (!content.chapters[pos.ch]) pos = { ch: 0, s: 0 };
-  const count = content.chapters[pos.ch].blocks.reduce((n, b) => n + b.s.length, 0);
+  const count = sentenceCount(content.chapters[pos.ch]);
   if (pos.s >= count) pos.s = 0;
   state.pos = pos;
   player.load(book, content);
@@ -392,13 +432,13 @@ $('file-input').onchange = async (e) => {
     try {
       toast(`Importing ${file.name}…`, 60000);
       const { meta, chapters } = await parseFile(file);
-      const counts = chapters.map((c) => c.blocks.reduce((n, b) => n + b.s.length, 0));
+      const counts = chapters.map(sentenceCount);
       const total = counts.reduce((a, b) => a + b, 0);
       // Stable id from content, so a backup restores progress after re-importing the same file.
       const id = `${meta.format}-${hash(`${meta.title}|${meta.author}|${total}|${chapters[0]?.blocks[0]?.s[0] || ''}`)}`;
       const existing = await db.get('books', id);
       // Re-importing a book after the browser cleared its data: reuse the
-      // language / voice choice remembered in the synced gist.
+      // language choice remembered in the synced gist.
       const prev = existing || sync.rememberedBook(id);
       const book = {
         id, title: meta.title, author: meta.author, format: meta.format,
@@ -409,7 +449,7 @@ $('file-input').onchange = async (e) => {
       let content = { id, chapters };
       if (book.lang !== meta.lang) {
         content = { id, chapters: resplit(chapters, normalizeLang(book.lang).locale) };
-        book.chapterCounts = content.chapters.map((c) => c.blocks.reduce((n, b) => n + b.s.length, 0));
+        book.chapterCounts = content.chapters.map(sentenceCount);
         book.total = book.chapterCounts.reduce((a, b) => a + b, 0);
       }
       await db.addBook(book, content, file);
@@ -484,7 +524,7 @@ $('test-key').onclick = async () => {
   try {
     const voices = await fetchVoices(getAzureKey(), getSettings().region);
     state.voices = voices;
-    localStorage.setItem('ads.voices', JSON.stringify(voices));
+    localStorage.setItem(VOICES_KEY, JSON.stringify(voices));
     st.textContent = `OK — ${voices.length} voices available.`;
     // Fill in sensible defaults for languages that have none yet.
     const lv = { ...getSettings().langVoices };
@@ -659,7 +699,7 @@ function voiceRow(v, isFav, section) {
   star.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
   star.onclick = () => toggleFavorite(v.name, li);
   li.querySelector('.v-name').textContent = v.display;
-  li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
+  li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), v.gender,
     v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
   const [, playBtn, useBtn] = li.querySelectorAll('button');
   if (v.name === pickerOpts?.selected) {
@@ -774,42 +814,11 @@ function renderBookDialog() {
   const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
 }
-// Small popovers (Aa, contents) hanging under their header button.
-const POPOVERS = new Map(); // dialog -> [button, width]
-function placePopover(dlg, btn, width) {
-  POPOVERS.set(dlg, [btn, width]);
-  const r = btn.getBoundingClientRect();
-  const w = Math.min(width, window.innerWidth - 16);
-  const left = Math.max(8, Math.min(r.right - w / 2 - r.width / 2, window.innerWidth - w - 8));
-  dlg.style.width = `${w}px`;
-  dlg.style.left = `${left}px`;
-  dlg.style.top = `${r.bottom + 8}px`;
-  const maxH = window.innerHeight - r.bottom - 16;
-  dlg.style.maxHeight = `${maxH}px`;
-  // A long list scrolls inside, so the arrow (outside the box) stays visible.
-  const scroller = dlg.querySelector('.pop-scroll');
-  if (scroller) scroller.style.maxHeight = `${Math.min(maxH, window.innerHeight * 0.7)}px`;
-  // Point the little arrow at the button.
-  dlg.style.setProperty('--arrow-x', `${r.left + r.width / 2 - left}px`);
-}
 $('open-book-settings').onclick = () => {
   renderBookDialog();
   placePopover($('book-dialog'), $('open-book-settings'), 320);
   $('book-dialog').showModal();
 };
-window.addEventListener('resize', () => {
-  for (const [dlg, [btn, w]] of POPOVERS) if (dlg.open) placePopover(dlg, btn, w);
-});
-// Tap outside closes a popover. A backdrop tap targets the dialog itself, and
-// so does a tap on its padding, so check the position too.
-for (const dlg of document.querySelectorAll('dialog.pop')) {
-  dlg.addEventListener('click', (e) => {
-    if (e.target !== dlg) return;
-    const r = dlg.getBoundingClientRect();
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
-  });
-}
-
 $('book-lang').onchange = async () => {
   const b = state.book;
   const locale = $('book-lang').value;
@@ -819,7 +828,7 @@ $('book-lang').onchange = async () => {
   // Re-split sentences with the new language rules; keep the chapter, restart at its top.
   const chapters = resplit(state.content.chapters, locale);
   b.lang = locale;
-  b.chapterCounts = chapters.map((c) => c.blocks.reduce((n, bl) => n + bl.s.length, 0));
+  b.chapterCounts = chapters.map(sentenceCount);
   b.total = b.chapterCounts.reduce((x, y) => x + y, 0);
   state.content = { id: b.id, chapters };
   await db.put('content', state.content);
@@ -927,7 +936,7 @@ window.addEventListener('scroll', resetPageScroll, { passive: true });
 // (top bar, player bar, an empty shelf) — that drags the header off screen.
 // Only let a drag through inside real scroll areas, and only if that area can
 // actually move in the drag direction; sliders/inputs keep working.
-const SCROLLERS = '#reader-scroll, .book-list, .pop-scroll, .sheet-body, dialog[open]';
+const SCROLLERS = '#reader-scroll, .book-list, .pop-scroll, .sheet-body';
 let touchY = 0;
 document.addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY || 0; }, { passive: true });
 document.addEventListener('touchmove', (e) => {
@@ -936,7 +945,6 @@ document.addEventListener('touchmove', (e) => {
   if (t.closest?.('input, select, textarea')) return;
   const box = t.closest?.(SCROLLERS);
   if (!box) { e.preventDefault(); return; }
-  // Inside a dialog, the scrolling element is the dialog itself.
   const dy = (e.touches[0]?.clientY || 0) - touchY;
   const atTop = box.scrollTop <= 0;
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
@@ -1066,18 +1074,11 @@ async function start() {
       sync.markDirty();
     }).catch((e) => console.warn('Sync pull failed', e));
   }
-  // Voice lists cached by older versions lack native names: refresh quietly.
-  if (hasCredentials() && state.voices?.length && !('localName' in state.voices[0])) {
-    fetchVoices(getAzureKey(), getSettings().region).then((v) => {
-      state.voices = v;
-      localStorage.setItem('ads.voices', JSON.stringify(v));
-    }).catch(() => {});
-  }
   const m = location.hash.match(/book=([^&]+)/);
   if (m) openBook(decodeURIComponent(m[1])).catch(() => renderLibrary());
 }
 
-// Wait for vendored classic scripts (deferred) — module scripts run after them anyway.
+// Modules run after the deferred vendor scripts, so JSZip and the Speech SDK are ready here.
 start().catch((e) => {
   console.error(e);
   toast(`Startup failed: ${e.message}. Private browsing may block storage.`, 8000);

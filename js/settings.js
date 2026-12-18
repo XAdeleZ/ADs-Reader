@@ -1,28 +1,9 @@
 // App settings, persisted in localStorage.
 // The Azure key is stored under its own localStorage item and is never part of
-// exported backups unless the user explicitly opts in.
+// exported backups or the synced gist.
 
 const SETTINGS_KEY = 'ads.settings';
 const AZURE_KEY = 'ads.azureKey';
-
-// One-time move from the app's former name: keep key/settings/voice list,
-// drop the old database (books need to be imported again).
-// TODO: remove once no device has 'lr.*' keys left.
-(function migrateFromOldName() {
-  try {
-    for (const k of ['settings', 'azureKey', 'voices']) {
-      const old = localStorage.getItem(`lr.${k}`);
-      if (old !== null) {
-        if (localStorage.getItem(`ads.${k}`) === null) localStorage.setItem(`ads.${k}`, old);
-        localStorage.removeItem(`lr.${k}`);
-      }
-    }
-    if (!localStorage.getItem('ads.oldDbRemoved')) {
-      indexedDB.deleteDatabase('listen-reader');
-      localStorage.setItem('ads.oldDbRemoved', '1');
-    }
-  } catch { /* storage unavailable */ }
-})();
 
 const DEFAULTS = {
   region: '',

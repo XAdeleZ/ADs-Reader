@@ -2,7 +2,7 @@
 // Audio is never played by the SDK: we pass a null AudioConfig and take the MP3
 // bytes from the result, then hand them to our single <audio> element.
 
-import { escapeXml } from './text.js?v=43';
+import { escapeXml } from './text.js?v=44';
 
 export class TtsError extends Error {
   /** kind: 'auth' | 'quota' | 'network' | 'timeout' | 'bad-request' | 'unknown' */
@@ -50,15 +50,12 @@ export async function fetchVoices(key, region) {
   const list = await res.json();
   return list.map((v) => ({
     name: v.ShortName,
-    displayName: v.DisplayName,
-    localName: v.LocalName || v.DisplayName,
     // Native name first, e.g. "晓晓 · Xiaoxiao".
     display: v.LocalName && v.LocalName !== v.DisplayName ? `${v.LocalName} · ${v.DisplayName}` : v.DisplayName,
     locale: v.Locale,
     localeName: v.LocaleName,
     gender: v.Gender,
     multilingual: /Multilingual/i.test(v.ShortName) || (v.SecondaryLocaleList || []).length > 0,
-    secondary: v.SecondaryLocaleList || [],
   })).sort((a, b) => a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
 }
 
