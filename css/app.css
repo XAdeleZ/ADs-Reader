@@ -125,7 +125,8 @@ button, input, select { font: inherit; color: inherit; }
 /* ---------- reader ---------- */
 #reader-scroll {
   flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-  padding: 0 max(16px, env(safe-area-inset-left)) 40px max(16px, env(safe-area-inset-right));
+  /* Side margins grow with the width: ~20px in a narrow split view, ~42px on a portrait iPad. */
+  padding: 0 max(clamp(20px, 5.5vw, 56px), env(safe-area-inset-left)) 40px max(clamp(20px, 5.5vw, 56px), env(safe-area-inset-right));
   position: relative;
 }
 #reader-text {
@@ -137,7 +138,7 @@ button, input, select { font: inherit; color: inherit; }
 #reader-text:lang(ja) { font-family: "Hiragino Mincho ProN", "Hiragino Sans", "Noto Serif CJK JP", serif; line-break: strict; }
 #reader-text:lang(zh) { font-family: "Songti SC", "PingFang SC", "Noto Serif CJK SC", serif; }
 #reader-text:lang(zh-TW) { font-family: "Songti TC", "PingFang TC", serif; }
-#reader-text:lang(en) { font-family: Charter, Georgia, "Times New Roman", serif; hyphens: auto; -webkit-hyphens: auto; }
+#reader-text:lang(en) { line-height: 1.75; font-family: Charter, Georgia, "Times New Roman", serif; hyphens: auto; -webkit-hyphens: auto; }
 #reader-text p { margin: 0 0 0.9em; }
 #reader-text h2 { font-size: 1.2em; line-height: 1.5; margin: 1.2em 0 0.8em; }
 .s { cursor: pointer; border-radius: 3px; -webkit-tap-highlight-color: transparent; }
@@ -163,17 +164,34 @@ button, input, select { font: inherit; color: inherit; }
 .status-actions { display: flex; gap: 6px; }
 
 /* ---------- player ---------- */
-.player { flex: none; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: var(--safe-b); }
+.player { flex: none; position: relative; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: var(--safe-b); }
 .player-progress { height: 3px; background: var(--line); }
 #progress-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
-.player-row { display: flex; justify-content: center; align-items: center; gap: 4px; padding: 6px 8px 0; }
+.player-row { display: flex; justify-content: center; align-items: center; gap: 4px; padding: 10px 8px; }
 .player-row .btn { border: 0; background: transparent; }
 .player-row .btn.play {
   min-width: 56px; min-height: 56px; border-radius: 50%;
   background: var(--accent); color: var(--accent-fg); font-size: 1.4em; margin: 0 6px;
 }
-.player-info { display: flex; justify-content: space-between; gap: 8px; padding: 2px 14px 8px; min-height: 1.6em; }
-.player-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-corner {
+  position: absolute; top: 10px; font-size: 0.78em; line-height: 1; color: var(--muted);
+  white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums;
+}
+.player-corner.left { left: 14px; }
+.player-corner.right { right: 14px; }
+.player-corner[hidden] { display: none; }
+.player-corner .spin {
+  display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: -1px;
+  border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+/* Soft edge under the reader's top bar instead of a hard cut. */
+.top-fade { flex: none; height: 0; position: relative; z-index: 2; pointer-events: none; }
+.top-fade::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 20px;
+  background: linear-gradient(var(--bg), transparent);
+}
 
 /* ---------- dialogs (bottom sheets) ----------
    Plain block layout on purpose: flex-column sizing inside an auto-height
@@ -295,5 +313,9 @@ input[type=range] { width: 100%; }
   .btn.icon { min-width: 40px; padding: 6px 6px; }
   .player-row { gap: 0; }
   .player-row .btn.play { min-width: 52px; min-height: 52px; margin: 0 4px; }
-  #reader-scroll { padding-left: 14px; padding-right: 14px; }
+}
+
+/* Too narrow for the word beside the buttons: keep just the spinner. */
+@media (max-width: 430px) {
+  #player-state .label { display: none; }
 }

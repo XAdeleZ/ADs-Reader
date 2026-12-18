@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=41';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=41';
-import { estimateSeconds, hash } from './text.js?v=41';
+import * as db from './db.js?v=43';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=43';
+import { estimateSeconds, hash } from './text.js?v=43';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

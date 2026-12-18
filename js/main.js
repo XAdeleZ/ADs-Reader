@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=41';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=41';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=41';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=41';
-import { normalizeLang, hash, langName } from './text.js?v=41';
-import { Player } from './player.js?v=41';
-import * as covers from './covers.js?v=41';
-import * as sync from './sync.js?v=41';
-import { ReaderView } from './reader.js?v=41';
+import * as db from './db.js?v=43';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=43';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=43';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=43';
+import { normalizeLang, hash, langName } from './text.js?v=43';
+import { Player } from './player.js?v=43';
+import * as covers from './covers.js?v=43';
+import * as sync from './sync.js?v=43';
+import { ReaderView } from './reader.js?v=43';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -144,9 +144,8 @@ player.addEventListener('state', (e) => {
   const active = st === 'playing' || st === 'loading';
   play.classList.toggle('is-playing', active);
   play.setAttribute('aria-label', active ? 'Pause' : 'Play');
-  $('player-state').textContent = {
-    idle: '', paused: 'Paused', playing: 'Playing', loading: 'Synthesizing…', error: 'Stopped',
-  }[st] || '';
+  // Playing / paused is clear from the button; only synthesis needs a label.
+  $('player-state').hidden = st !== 'loading';
   if (st === 'error') {
     showStatus(error?.message || 'Something went wrong.', {
       error: true, retry: true, settings: error?.kind === 'auth' || error?.kind === 'bad-request',
