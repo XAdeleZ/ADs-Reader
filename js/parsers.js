@@ -5,7 +5,7 @@
 //   }
 // Sentences keep trailing whitespace so they can be rendered back verbatim.
 
-import { splitSentences, detectLang, normalizeLang } from './text.js?v=44';
+import { splitSentences, detectLang, normalizeLang } from './text.js?v=45';
 
 // Stored with each book (book.parserVersion): bump when parsing changes in a
 // way that makes re-importing worthwhile.

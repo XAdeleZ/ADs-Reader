@@ -2,7 +2,7 @@
 // Audio is never played by the SDK: we pass a null AudioConfig and take the MP3
 // bytes from the result, then hand them to our single <audio> element.
 
-import { escapeXml } from './text.js?v=44';
+import { escapeXml } from './text.js?v=45';
 
 export class TtsError extends Error {
   /** kind: 'auth' | 'quota' | 'network' | 'timeout' | 'bad-request' | 'unknown' */
@@ -182,4 +182,27 @@ export const SAMPLE_TEXT = {
   zh: '你好，这是一段试听。今天我们一起读书吧。',
   ja: 'こんにちは。これは試聴用のサンプルです。一緒に本を読みましょう。',
   en: 'Hello, this is a voice preview. Let us read a book together.',
+  ko: '안녕하세요, 음성 미리 듣기입니다. 함께 책을 읽어 봐요.',
+  fr: 'Bonjour, ceci est un aperçu de la voix. Lisons un livre ensemble.',
+  de: 'Hallo, dies ist eine Hörprobe. Lass uns zusammen ein Buch lesen.',
+  es: 'Hola, esta es una muestra de voz. Leamos un libro juntos.',
+  it: 'Ciao, questa è un’anteprima della voce. Leggiamo un libro insieme.',
+  pt: 'Olá, esta é uma prévia da voz. Vamos ler um livro juntos.',
+  nl: 'Hallo, dit is een voorbeeld van de stem. Laten we samen een boek lezen.',
+  sv: 'Hej, det här är ett röstprov. Låt oss läsa en bok tillsammans.',
+  da: 'Hej, dette er en stemmeprøve. Lad os læse en bog sammen.',
+  nb: 'Hei, dette er en stemmeprøve. La oss lese en bok sammen.',
+  fi: 'Hei, tämä on ääninäyte. Luetaan kirjaa yhdessä.',
+  pl: 'Cześć, to jest próbka głosu. Poczytajmy razem książkę.',
+  cs: 'Ahoj, toto je ukázka hlasu. Pojďme si spolu přečíst knihu.',
+  ru: 'Здравствуйте, это пример голоса. Давайте вместе почитаем книгу.',
+  uk: 'Привіт, це зразок голосу. Давайте разом почитаємо книжку.',
+  el: 'Γεια σας, αυτό είναι ένα δείγμα φωνής. Ας διαβάσουμε μαζί ένα βιβλίο.',
+  tr: 'Merhaba, bu bir ses örneğidir. Birlikte bir kitap okuyalım.',
+  id: 'Halo, ini adalah contoh suara. Mari kita membaca buku bersama.',
+  vi: 'Xin chào, đây là bản nghe thử giọng đọc. Chúng ta cùng đọc sách nhé.',
+  th: 'สวัสดี นี่คือตัวอย่างเสียง มาอ่านหนังสือด้วยกันเถอะ',
+  hi: 'नमस्ते, यह आवाज़ का एक नमूना है। आइए साथ में एक किताब पढ़ें।',
+  ar: 'مرحبا، هذه عينة من الصوت. لنقرأ كتابا معا.',
+  he: 'שלום, זוהי דוגמה של הקול. בואו נקרא ספר יחד.',
 };

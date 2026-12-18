@@ -236,7 +236,8 @@ dialog:focus, dialog:focus-visible, .pop-scroll:focus, .pop-scroll:focus-visible
 input[type=range] { width: 100%; }
 
 .lang-voice { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
-.lang-voice .lang { width: 5.5em; flex: none; font-weight: 600; }
+.lang-voice .lang { width: 6.5em; flex: none; font-weight: 600; overflow-wrap: anywhere; line-height: 1.25; }
+.lang-voice .remove { min-width: 32px; padding: 4px 6px; color: var(--muted); }
 .lang-voice .name { flex: 1; min-width: 0; }
 
 .sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; background: var(--panel); }

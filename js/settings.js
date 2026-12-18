@@ -7,6 +7,9 @@ const AZURE_KEY = 'ads.azureKey';
 
 const DEFAULTS = {
   region: '',
+  // Languages the user reads (primary subtags, in display order), each with a
+  // row in Settings > Languages & voices. See readingLangsFor() for defaults.
+  readingLangs: [],
   // Current voice per primary language subtag, e.g. { zh: 'zh-CN-XiaoxiaoMultilingualNeural' }
   langVoices: {},
   favoriteVoices: [], // voice short names starred in the voice picker
@@ -21,9 +24,23 @@ const DEFAULTS = {
   theme: 'auto',    // auto | light | dark
 };
 
-function normalize(obj) {
+/**
+ * Reading languages for settings saved without a list. Settings from earlier
+ * versions (which always showed English, Chinese and Japanese) keep those;
+ * a new user starts with the browser's languages.
+ */
+function readingLangsFor(obj, fresh) {
+  if (Array.isArray(obj.readingLangs)) return [...obj.readingLangs];
+  const langs = fresh
+    ? (navigator.languages || [navigator.language || 'en']).map((t) => String(t).split('-')[0].toLowerCase())
+    : ['en', 'zh', 'ja', ...Object.keys(obj.langVoices || {})];
+  return [...new Set(langs.filter(Boolean))];
+}
+
+function normalize(obj, fresh = false) {
   return {
     ...DEFAULTS, ...obj,
+    readingLangs: readingLangsFor(obj, fresh),
     langVoices: { ...(obj.langVoices || {}) },
     favoriteVoices: Array.isArray(obj.favoriteVoices) ? [...obj.favoriteVoices] : [],
   };
@@ -35,9 +52,9 @@ const listeners = new Set();
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return normalize(raw);
+    return normalize(raw, Object.keys(raw).length === 0);
   } catch {
-    return normalize({});
+    return normalize({}, true);
   }
 }
 

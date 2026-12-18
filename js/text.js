@@ -3,6 +3,7 @@
 const RE_KANA = /[぀-ゟ゠-ヿㇰ-ㇿｦ-ﾟ]/g;
 const RE_HAN = /[㐀-䶿一-鿿豈-﫿]/g;
 const RE_LATIN = /[A-Za-zÀ-ɏ]/g;
+const RE_HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/g;
 const RE_CJK_CHAR = /[぀-ヿ㐀-䶿一-鿿豈-﫿ｦ-ﾟ]/g;
 
 // Primary punctuation that ends a sentence, used by the regex fallback.
@@ -27,7 +28,25 @@ export function normalizeLang(tag) {
   if (parts.length > 1 && /^[a-z]{2}$/i.test(parts[1])) {
     return { primary, locale: `${primary}-${parts[1].toUpperCase()}` };
   }
-  return { primary, locale: LOCALE_DEFAULTS[primary] || primary };
+  return { primary, locale: LOCALE_DEFAULTS[primary] || defaultLocale(primary) };
+}
+
+/** Most likely region for a bare language: fr -> fr-FR, pt -> pt-BR, ko -> ko-KR. */
+function defaultLocale(primary) {
+  try {
+    const region = new Intl.Locale(primary).maximize().region;
+    if (region) return `${primary}-${region}`;
+  } catch { /* unsupported */ }
+  return primary;
+}
+
+/** A language's name in English: "French", "French (Canada)", "Chinese". */
+export function langEnglishName(tag) {
+  try {
+    const name = new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(tag);
+    if (name) return name;
+  } catch { /* unsupported */ }
+  return tag;
 }
 
 const LANG_NAMES = {
@@ -46,14 +65,79 @@ export function langName(tag) {
   return locale;
 }
 
-/** Guess the language of a text sample: kana -> ja, Han -> zh, else en. */
+// Scripts that (nearly) identify a language on their own. Checked after
+// Korean, Japanese and Chinese, which need ratios between scripts.
+const SCRIPTS = [
+  ['cyrillic', /[\u0400-\u04ff]/g],
+  ['arabic', /[\u0600-\u06ff]/g],
+  ['hebrew', /[\u0590-\u05ff]/g],
+  ['greek', /[\u0370-\u03ff]/g],
+  ['thai', /[\u0e00-\u0e7f]/g],
+  ['devanagari', /[\u0900-\u097f]/g],
+  ['bengali', /[\u0980-\u09ff]/g],
+  ['tamil', /[\u0b80-\u0bff]/g],
+  ['georgian', /[\u10a0-\u10ff]/g],
+  ['armenian', /[\u0530-\u058f]/g],
+];
+const SCRIPT_LANG = {
+  greek: 'el', hebrew: 'he', thai: 'th', devanagari: 'hi', bengali: 'bn', tamil: 'ta', georgian: 'ka', armenian: 'hy',
+};
+
+// Very common words of Latin-script languages: the one whose words show up
+// most in the sample wins. Crude, but reliable on a few thousand words of prose.
+const STOPWORDS = Object.fromEntries(Object.entries({
+  en: 'the and of to is was that it with for you he his her she they have had not but this',
+  fr: 'de la et le les des est une un dans que qui pas pour sur avec ce il elle je vous nous mais au',
+  de: 'der die und das ist nicht ich sie mit sich ein eine auf zu dem es war aber auch',
+  es: 'de la y en el los las que del una un por con para como pero más está se lo su al muy no',
+  it: 'di e la il che non della per una un in sono con gli anche questo è le si ma mi ho',
+  pt: 'de e a o não que uma um com para os do da em você mas está se ao ele ela foi',
+  nl: 'de het een van en niet dat ik zijn op met voor maar ook wat er was',
+  sv: 'och att det som är inte på med för jag han av till hon vad var kan',
+  da: 'og at det som er ikke på med for jeg han af til hun hvad var kan',
+  nb: 'og at det som er ikke på med for jeg han av til hun hva var ble',
+  pl: 'nie się że jest jak ale co tak już po był od przez mnie',
+  cs: 'se že je jsem ale jak by byl není jsme už tak když',
+  tr: 'bir ve bu da için ile çok olarak gibi değil daha ama ben',
+  id: 'yang dan di ini itu dengan untuk tidak dari dalam akan ada saya',
+  vi: 'và của là có không những người một được trong cho với này',
+  ro: 'și în este că nu pe cu la din care mai sunt fost',
+  fi: 'ja on ei se että hän oli kun mutta niin oli ole',
+  hu: 'az és hogy nem egy is van meg csak volt már még',
+}).map(([lang, words]) => [lang, new Set(words.split(' '))]));
+
+function guessLatin(sample) {
+  const words = sample.toLowerCase().match(/\p{L}+/gu) || [];
+  let best = 'en', bestScore = 0;
+  for (const [lang, set] of Object.entries(STOPWORDS)) {
+    let score = 0;
+    for (const w of words) if (set.has(w)) score++;
+    if (score > bestScore) { best = lang; bestScore = score; }
+  }
+  return best;
+}
+
+/** Guess the language (primary subtag) of a text sample. English if unsure. */
 export function detectLang(sample) {
-  const kana = (sample.match(RE_KANA) || []).length;
-  const han = (sample.match(RE_HAN) || []).length;
-  const latin = (sample.match(RE_LATIN) || []).length;
+  const count = (re) => (sample.match(re) || []).length;
+  const kana = count(RE_KANA);
+  const han = count(RE_HAN);
+  const latin = count(RE_LATIN);
+  const hangul = count(RE_HANGUL);
+  if (hangul >= 10 && hangul > han) return 'ko';
   if (kana >= 5 && kana / (kana + han + 1) > 0.05) return 'ja';
   if (han >= 10 && han > latin * 0.1) return 'zh';
-  return 'en';
+  let script = null, most = 0;
+  for (const [name, re] of SCRIPTS) {
+    const n = count(re);
+    if (n > most) { script = name; most = n; }
+  }
+  if (script && most >= 10 && most > latin) {
+    if (script === 'cyrillic') return /[іїєґ]/i.test(sample) ? 'uk' : 'ru';
+    if (script === 'arabic') return /[ٹڈڑںے]/.test(sample) ? 'ur' : (/[پچژگ]/.test(sample) ? 'fa' : 'ar');
+    return SCRIPT_LANG[script];
+  }
+  return guessLatin(sample);
 }
 
 function regexSplit(text) {
@@ -150,9 +234,10 @@ export function splitSentences(text, locale = 'en') {
 /** Rough spoken duration of a text in seconds at normal rate. */
 export function estimateSeconds(text, primaryLang) {
   const cjk = (text.match(RE_CJK_CHAR) || []).length;
-  const other = text.length - cjk;
+  const hangul = (text.match(RE_HANGUL) || []).length;
+  const other = text.length - cjk - hangul;
   const cjkPerSec = primaryLang === 'ja' ? 7 : 4.5;
-  return cjk / cjkPerSec + other / 14;
+  return cjk / cjkPerSec + hangul / 6 + other / 14;
 }
 
 export function escapeXml(s) {

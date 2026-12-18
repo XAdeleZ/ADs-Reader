@@ -18,16 +18,17 @@ Home Screen to use it like an app.
 ## Features
 
 **Reading**
-- EPUB and TXT, in Chinese, Japanese and English (the book's language is detected
-  automatically and can be changed per book).
+- EPUB and TXT, in any language Azure can speak. The book's language is detected
+  automatically and can be changed per book. (Right-to-left scripts such as Arabic
+  and Hebrew are read aloud, but the page is still laid out left to right.)
 - The sentence being read is highlighted, and the page follows it.
 - Tap any sentence to start reading from there.
 - Adjustable text size, light / dark / automatic theme, table of contents.
 - Reading position is saved automatically for every book.
 
 **Listening**
-- All Azure neural voices, including multilingual and HD voices. Pick one voice per
-  language, preview voices before using them, and star favorites.
+- All Azure neural voices, including multilingual and HD voices. List the languages
+  you read and pick a voice for each; preview voices before using them, and star favorites.
 - Adjustable speaking rate and pitch.
 - Keeps playing in the background and with the screen locked. The lock screen and
   Control Center show the book cover and the chapter, with play / pause,
@@ -52,7 +53,7 @@ Home Screen to use it like an app.
 
 1. Open the page and tap **Settings**. Enter your Azure key and region, then tap
    **Save & load voices**.
-2. Pick a voice for each language you read.
+2. Check the languages you read and pick a voice for each.
 3. Tap **Import** and choose an EPUB or TXT file. The book opens; tap ▶ to listen.
 4. Optional: in Safari, Share → **Add to Home Screen** to use it like an app.
 

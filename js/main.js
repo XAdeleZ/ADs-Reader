@@ -1,17 +1,16 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=44';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=44';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=44';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=44';
-import { normalizeLang, hash, langName } from './text.js?v=44';
-import { Player } from './player.js?v=44';
-import * as covers from './covers.js?v=44';
-import * as sync from './sync.js?v=44';
-import { ReaderView } from './reader.js?v=44';
+import * as db from './db.js?v=45';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=45';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=45';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=45';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=45';
+import { Player } from './player.js?v=45';
+import * as covers from './covers.js?v=45';
+import * as sync from './sync.js?v=45';
+import { ReaderView } from './reader.js?v=45';
 
 const $ = (id) => document.getElementById(id);
-const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
 const PREFERRED_DEFAULTS = {
   zh: ['zh-CN-XiaoxiaoMultilingualNeural', 'zh-CN-XiaoxiaoNeural'],
   ja: ['ja-JP-MasaruMultilingualNeural', 'ja-JP-NanamiNeural'],
@@ -129,8 +128,18 @@ function defaultVoiceFor(primary) {
   for (const name of PREFERRED_DEFAULTS[primary] || []) {
     if (!list.length || list.some((v) => v.name === name)) return name;
   }
-  const any = list.find((v) => v.locale.toLowerCase().startsWith(primary + '-'));
-  return any?.name || '';
+  // Otherwise: a voice from the language's main locale, multilingual if possible.
+  const main = normalizeLang(primary).locale;
+  const score = (v) => (v.locale === main ? 2 : 0) + (v.multilingual ? 1 : 0);
+  const own = list.filter((v) => v.locale.toLowerCase().startsWith(primary + '-'));
+  return own.reduce((best, v) => (!best || score(v) > score(best) ? v : best), null)?.name || '';
+}
+
+/** Add a book's language to the reading languages, so it gets a voice row. */
+function ensureReadingLang(tag) {
+  const p = langGroup(normalizeLang(tag).primary);
+  const list = getSettings().readingLangs;
+  if (p && !list.includes(p)) updateSettings({ readingLangs: [...list, p] });
 }
 
 function voiceLabel(name) {
@@ -453,6 +462,7 @@ $('file-input').onchange = async (e) => {
         book.total = book.chapterCounts.reduce((a, b) => a + b, 0);
       }
       await db.addBook(book, content, file);
+      ensureReadingLang(book.lang);
       covers.forgetCover(id);
       await covers.saveCover(book, meta.cover).catch((e) => console.warn('Cover failed', e));
       sync.markDirty();
@@ -528,7 +538,7 @@ $('test-key').onclick = async () => {
     st.textContent = `OK — ${voices.length} voices available.`;
     // Fill in sensible defaults for languages that have none yet.
     const lv = { ...getSettings().langVoices };
-    for (const p of Object.keys(LANG_LABELS)) if (!lv[p]) lv[p] = defaultVoiceFor(p);
+    for (const p of getSettings().readingLangs) if (!lv[p]) lv[p] = defaultVoiceFor(p);
     updateSettings({ langVoices: lv });
     renderLangVoices();
   } catch (e) {
@@ -537,16 +547,26 @@ $('test-key').onclick = async () => {
   }
 };
 
+/** One row per reading language: its current voice, Change, and remove. */
 function renderLangVoices() {
   const box = $('lang-voices');
   box.replaceChildren();
-  const lv = getSettings().langVoices;
-  for (const [p, label] of Object.entries(LANG_LABELS)) {
+  const { langVoices: lv, readingLangs } = getSettings();
+  for (const p of readingLangs) {
+    const label = langEnglishName(p);
     const row = document.createElement('div');
     row.className = 'lang-voice';
-    row.innerHTML = '<span class="lang"></span><span class="name ellipsis"></span><button class="btn small" type="button">Change</button>';
+    row.innerHTML = '<span class="lang"></span><span class="name ellipsis"></span><button class="btn small" type="button">Change</button>'
+      + '<button class="btn small remove" type="button">✕</button>';
     row.querySelector('.lang').textContent = label;
     row.querySelector('.name').textContent = voiceLabel(lv[p] || defaultVoiceFor(p));
+    const remove = row.querySelector('.remove');
+    remove.setAttribute('aria-label', `Remove ${label}`);
+    // The chosen voice stays in langVoices, so adding the language back restores it.
+    remove.onclick = () => {
+      updateSettings({ readingLangs: getSettings().readingLangs.filter((x) => x !== p) });
+      renderLangVoices();
+    };
     row.querySelector('button').onclick = () => openVoicePicker({
       lang: p,
       selected: lv[p],
@@ -559,7 +579,30 @@ function renderLangVoices() {
     });
     box.appendChild(row);
   }
+  if (!readingLangs.length) box.innerHTML = '<p class="small muted">No languages yet. Add the languages you read.</p>';
+  renderAddLang();
 }
+
+/** The "Add a language" menu: every language Azure has voices for, minus the list. */
+function renderAddLang() {
+  const sel = $('add-lang');
+  const have = new Set(getSettings().readingLangs);
+  const langs = [...new Set((state.voices || []).map((v) => langGroup(v.locale)))]
+    .filter((p) => !have.has(p))
+    .map((p) => [p, langEnglishName(p)])
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  sel.replaceChildren(
+    new Option(state.voices?.length ? 'Add a language…' : 'Load voices to add languages', ''),
+    ...langs.map(([p, name]) => new Option(name, p)),
+  );
+  sel.disabled = !langs.length;
+}
+$('add-lang').onchange = () => {
+  const p = $('add-lang').value;
+  if (!p) return;
+  ensureReadingLang(p);
+  renderLangVoices();
+};
 
 function showRateLabels() {
   const s = getSettings();
@@ -641,8 +684,10 @@ function openVoicePicker(opts) {
   pickerOpts = opts;
   $('voice-title').textContent = opts.title || 'Choose voice';
   const sel = $('voice-lang');
-  const prims = [...new Set(state.voices.map((v) => langGroup(v.locale)))].sort();
-  sel.replaceChildren(new Option('All languages', ''), ...prims.map((p) => new Option(LANG_LABELS[p] ? `${LANG_LABELS[p]} (${p})` : p, p)));
+  const prims = [...new Set(state.voices.map((v) => langGroup(v.locale)))]
+    .map((p) => [p, `${langEnglishName(p)} (${p})`])
+    .sort((a, b) => a[1].localeCompare(b[1]));
+  sel.replaceChildren(new Option('All languages', ''), ...prims.map(([p, label]) => new Option(label, p)));
   sel.value = opts.lang || '';
   $('voice-search').value = '';
   renderVoiceList();
@@ -804,13 +849,41 @@ function renderDisplayControls(s = getSettings()) {
 // Keep the controls in step with the header theme button and with sync.
 onSettingsChange((s) => renderDisplayControls(s));
 
+// Book language choices per reading language (most need just one locale).
+const BOOK_LOCALES = { zh: ['zh-CN', 'zh-TW'], en: ['en-US', 'en-GB'] };
+const BOOK_LOCALE_NAMES = { 'en-US': 'English (US)', 'en-GB': 'English (UK)' };
+
+/** The book language menu: the reading languages, then every language Azure speaks. */
+function renderBookLangOptions(current) {
+  const sel = $('book-lang');
+  const mine = getSettings().readingLangs.flatMap((p) => BOOK_LOCALES[p] || [normalizeLang(p).locale]);
+  if (!mine.includes(current)) mine.unshift(current);
+  const options = (locales, name) => locales.map((l) => new Option(name(l), l));
+  const all = [...new Set((state.voices || []).map((v) => v.locale))]
+    // Plain language-REGION locales; dialect voices (wuu, yue, zh-CN-sichuan…) are Chinese.
+    .filter((l) => /^[a-z]{2,3}-[A-Z]{2}$/.test(l) && !/^(wuu|yue)-/.test(l) && !mine.includes(l))
+    .sort((a, b) => langEnglishName(a).localeCompare(langEnglishName(b)));
+  if (!all.length) {
+    sel.replaceChildren(...options(mine, (l) => BOOK_LOCALE_NAMES[l] || langName(l)));
+  } else {
+    const group = (label, items) => {
+      const g = document.createElement('optgroup');
+      g.label = label;
+      g.append(...items);
+      return g;
+    };
+    sel.replaceChildren(
+      group('Your languages', options(mine, (l) => BOOK_LOCALE_NAMES[l] || langName(l))),
+      group('All languages', options(all, langEnglishName)),
+    );
+  }
+  sel.value = current;
+}
+
 function renderBookDialog() {
   renderDisplayControls();
   const b = state.book;
-  const locale = normalizeLang(b.lang).locale;
-  const sel = $('book-lang');
-  if (![...sel.options].some((o) => o.value === locale)) sel.add(new Option(locale, locale));
-  sel.value = locale;
+  renderBookLangOptions(normalizeLang(b.lang).locale);
   const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
 }
@@ -825,6 +898,7 @@ $('book-lang').onchange = async () => {
   if (locale === normalizeLang(b.lang).locale) return;
   const wasPlaying = player.isPlaying;
   player.stop();
+  ensureReadingLang(locale);
   // Re-split sentences with the new language rules; keep the chapter, restart at its top.
   const chapters = resplit(state.content.chapters, locale);
   b.lang = locale;
