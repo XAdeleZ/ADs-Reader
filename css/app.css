@@ -199,9 +199,9 @@ dialog.pop {
   overflow: visible;
 }
 dialog.pop::backdrop { background: transparent; }
-/* Opening a dialog focuses it, or the scrollable list inside it; neither is
-   something you act on, so no focus ring. */
-dialog.pop:focus, dialog.pop:focus-visible, .pop-scroll:focus, .pop-scroll:focus-visible { outline: none; }
+/* Dialogs take focus themselves when opened (see showModal in main.js), so
+   no button inside gets a focus ring; the dialog itself shows none. */
+dialog:focus, dialog:focus-visible, .pop-scroll:focus, .pop-scroll:focus-visible { outline: none; }
 dialog.pop::before { /* arrow */
   content: ''; position: absolute; top: -7px; left: calc(var(--arrow-x, 50%) - 7px);
   width: 12px; height: 12px; transform: rotate(45deg);

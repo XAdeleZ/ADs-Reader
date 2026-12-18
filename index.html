@@ -25,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=38">
+  <link rel="stylesheet" href="css/app.css?v=40">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=38"></script>
+  <script type="module" src="js/main.js?v=40"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -91,7 +91,7 @@
   <audio id="audio" playsinline></audio>
 
   <!-- ============================== Settings ============================== -->
-  <dialog id="settings-dialog" class="sheet">
+  <dialog id="settings-dialog" tabindex="-1" class="sheet">
     <form method="dialog" class="sheet-head">
       <h2>Settings</h2>
       <button class="btn" value="close">Done</button>
@@ -213,7 +213,7 @@
   </dialog>
 
   <!-- ============================== Voice picker ========================= -->
-  <dialog id="voice-dialog" class="sheet">
+  <dialog id="voice-dialog" tabindex="-1" class="sheet">
     <form method="dialog" class="sheet-head">
       <h2 id="voice-title">Choose voice</h2>
       <button class="btn" value="close">Close</button>
@@ -233,12 +233,12 @@
   </dialog>
 
   <!-- ============================== TOC =================================== -->
-  <dialog id="toc-dialog" class="pop pop-list" aria-label="Contents">
+  <dialog id="toc-dialog" tabindex="-1" class="pop pop-list" aria-label="Contents">
     <ul id="toc-list" class="toc-list pop-scroll"></ul>
   </dialog>
 
   <!-- ============================== Reading popover (Aa) ================= -->
-  <dialog id="book-dialog" class="pop" aria-label="Reading settings">
+  <dialog id="book-dialog" tabindex="-1" class="pop" aria-label="Reading settings">
     <section>
       <div class="font-row">
         <span class="font-a small-a" aria-hidden="true">A</span>

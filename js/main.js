@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=38';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=38';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=38';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=38';
-import { normalizeLang, hash, langName } from './text.js?v=38';
-import { Player } from './player.js?v=38';
-import * as covers from './covers.js?v=38';
-import * as sync from './sync.js?v=38';
-import { ReaderView } from './reader.js?v=38';
+import * as db from './db.js?v=40';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=40';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=40';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=40';
+import { normalizeLang, hash, langName } from './text.js?v=40';
+import { Player } from './player.js?v=40';
+import * as covers from './covers.js?v=40';
+import * as sync from './sync.js?v=40';
+import { ReaderView } from './reader.js?v=40';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -44,6 +44,14 @@ function toast(msg, ms = 3500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
 }
+
+// Opening a dialog focuses its first button (Done, Close...), which then shows
+// a focus ring. Focus the dialog itself instead (it has tabindex="-1").
+const nativeShowModal = HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal = function showModal() {
+  nativeShowModal.call(this);
+  this.focus({ preventScroll: true });
+};
 
 window.addEventListener('unhandledrejection', (e) => {
   console.error(e.reason);
