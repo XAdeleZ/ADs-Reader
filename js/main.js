@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=32';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=32';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=32';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=32';
-import { normalizeLang, hash, langName } from './text.js?v=32';
-import { Player } from './player.js?v=32';
-import * as covers from './covers.js?v=32';
-import * as sync from './sync.js?v=32';
-import { ReaderView } from './reader.js?v=32';
+import * as db from './db.js?v=35';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=35';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=35';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=35';
+import { normalizeLang, hash, langName } from './text.js?v=35';
+import { Player } from './player.js?v=35';
+import * as covers from './covers.js?v=35';
+import * as sync from './sync.js?v=35';
+import { ReaderView } from './reader.js?v=35';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -722,10 +722,11 @@ $('open-toc').onclick = () => {
     list.appendChild(li);
   });
   const dlg = $('toc-dialog');
+  placePopover(dlg, $('open-toc'), 340);
   dlg.showModal();
-  // Scroll only the dialog (scrollIntoView would also move the whole page on iOS).
+  // Scroll only the list (scrollIntoView would also move the whole page on iOS).
   const cur = list.querySelector('.current');
-  if (cur) dlg.scrollTop = Math.max(0, cur.offsetTop - dlg.clientHeight / 2);
+  if (cur) list.scrollTop = Math.max(0, cur.offsetTop - list.clientHeight / 2 + cur.offsetHeight / 2);
 };
 
 // ---------------------------------------------------------------- book settings
@@ -749,33 +750,41 @@ function renderBookDialog() {
   const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
 }
-// The Aa panel is a small popover hanging under its button.
-function placePopover() {
-  const dlg = $('book-dialog');
-  const r = $('open-book-settings').getBoundingClientRect();
-  const w = Math.min(320, window.innerWidth - 16);
+// Small popovers (Aa, contents) hanging under their header button.
+const POPOVERS = new Map(); // dialog -> [button, width]
+function placePopover(dlg, btn, width) {
+  POPOVERS.set(dlg, [btn, width]);
+  const r = btn.getBoundingClientRect();
+  const w = Math.min(width, window.innerWidth - 16);
   const left = Math.max(8, Math.min(r.right - w / 2 - r.width / 2, window.innerWidth - w - 8));
   dlg.style.width = `${w}px`;
   dlg.style.left = `${left}px`;
   dlg.style.top = `${r.bottom + 8}px`;
-  dlg.style.maxHeight = `${window.innerHeight - r.bottom - 16}px`;
+  const maxH = window.innerHeight - r.bottom - 16;
+  dlg.style.maxHeight = `${maxH}px`;
+  // A long list scrolls inside, so the arrow (outside the box) stays visible.
+  const scroller = dlg.querySelector('.pop-scroll');
+  if (scroller) scroller.style.maxHeight = `${Math.min(maxH, window.innerHeight * 0.7)}px`;
   // Point the little arrow at the button.
   dlg.style.setProperty('--arrow-x', `${r.left + r.width / 2 - left}px`);
 }
 $('open-book-settings').onclick = () => {
   renderBookDialog();
-  placePopover();
+  placePopover($('book-dialog'), $('open-book-settings'), 320);
   $('book-dialog').showModal();
 };
-window.addEventListener('resize', () => { if ($('book-dialog').open) placePopover(); });
-// Tap outside closes it. A backdrop tap targets the dialog itself, and so does
-// a tap on its padding, so check the position too.
-$('book-dialog').addEventListener('click', (e) => {
-  const d = e.currentTarget;
-  if (e.target !== d) return;
-  const r = d.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+window.addEventListener('resize', () => {
+  for (const [dlg, [btn, w]] of POPOVERS) if (dlg.open) placePopover(dlg, btn, w);
 });
+// Tap outside closes a popover. A backdrop tap targets the dialog itself, and
+// so does a tap on its padding, so check the position too.
+for (const dlg of document.querySelectorAll('dialog.pop')) {
+  dlg.addEventListener('click', (e) => {
+    if (e.target !== dlg) return;
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+  });
+}
 
 $('book-lang').onchange = async () => {
   const b = state.book;
@@ -894,7 +903,7 @@ window.addEventListener('scroll', resetPageScroll, { passive: true });
 // (top bar, player bar, an empty shelf) — that drags the header off screen.
 // Only let a drag through inside real scroll areas, and only if that area can
 // actually move in the drag direction; sliders/inputs keep working.
-const SCROLLERS = '#reader-scroll, .book-list, dialog[open]';
+const SCROLLERS = '#reader-scroll, .book-list, .pop-scroll, dialog[open]';
 let touchY = 0;
 document.addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY || 0; }, { passive: true });
 document.addEventListener('touchmove', (e) => {

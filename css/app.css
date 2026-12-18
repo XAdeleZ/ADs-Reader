@@ -188,7 +188,6 @@ dialog.sheet {
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
 }
-#toc-dialog { min-height: 0; }
 /* ---------- Aa popover ---------- */
 dialog.pop {
   position: fixed; inset: auto; margin: 0; padding: 4px 14px 10px;
@@ -205,6 +204,11 @@ dialog.pop::before { /* arrow */
 }
 dialog.pop[open] { animation: pop-in 0.14s ease-out; }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+dialog.pop-list { padding: 4px 0; }
+.pop-scroll { margin: 0; padding: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-radius: 14px; }
+dialog.pop-list .toc-list li { padding: 10px 16px; }
+dialog.pop-list .toc-list li:last-child { border-bottom: 0; }
+dialog.pop-list .toc-list li.current { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 dialog.pop section { padding: 10px 0; border-bottom: 1px solid var(--line); }
 dialog.pop section:last-child { border-bottom: 0; }
 dialog.pop h3 { font-size: 0.8em; margin: 2px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }

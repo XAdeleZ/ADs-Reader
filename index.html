@@ -25,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=32">
+  <link rel="stylesheet" href="css/app.css?v=35">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=32"></script>
+  <script type="module" src="js/main.js?v=35"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -233,12 +233,8 @@
   </dialog>
 
   <!-- ============================== TOC =================================== -->
-  <dialog id="toc-dialog" class="sheet">
-    <form method="dialog" class="sheet-head">
-      <h2>Contents</h2>
-      <button class="btn" value="close">Close</button>
-    </form>
-    <ul id="toc-list" class="toc-list sheet-body"></ul>
+  <dialog id="toc-dialog" class="pop pop-list" aria-label="Contents">
+    <ul id="toc-list" class="toc-list pop-scroll"></ul>
   </dialog>
 
   <!-- ============================== Reading popover (Aa) ================= -->
