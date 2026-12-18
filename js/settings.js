@@ -26,8 +26,9 @@ const AZURE_KEY = 'ads.azureKey';
 
 const DEFAULTS = {
   region: '',
-  // Default voice per primary language subtag, e.g. { zh: 'zh-CN-XiaoxiaoMultilingualNeural' }
+  // Current voice per primary language subtag, e.g. { zh: 'zh-CN-XiaoxiaoMultilingualNeural' }
   langVoices: {},
+  favoriteVoices: [], // voice short names starred in the voice picker
   rate: 0,          // percent, -50..+100, written into SSML <prosody rate>
   pitch: 0,         // percent, -50..+50, written into SSML <prosody pitch>
   prefetch: 1,      // how many segments to synthesize ahead
@@ -39,15 +40,23 @@ const DEFAULTS = {
   theme: 'auto',    // auto | light | dark
 };
 
+function normalize(obj) {
+  return {
+    ...DEFAULTS, ...obj,
+    langVoices: { ...(obj.langVoices || {}) },
+    favoriteVoices: Array.isArray(obj.favoriteVoices) ? [...obj.favoriteVoices] : [],
+  };
+}
+
 let current = load();
 const listeners = new Set();
 
 function load() {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return { ...DEFAULTS, ...raw, langVoices: { ...(raw.langVoices || {}) } };
+    return normalize(raw);
   } catch {
-    return { ...DEFAULTS, langVoices: {} };
+    return normalize({});
   }
 }
 
@@ -81,7 +90,7 @@ export function hasCredentials() {
 }
 
 export function replaceSettings(obj) {
-  current = { ...DEFAULTS, ...obj, langVoices: { ...(obj.langVoices || {}) } };
+  current = normalize(obj);
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(current));
   for (const fn of listeners) fn(current, obj);
 }

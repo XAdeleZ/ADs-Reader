@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=21';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=21';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=21';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=21';
-import { normalizeLang, hash, langName } from './text.js?v=21';
-import { Player } from './player.js?v=21';
-import * as covers from './covers.js?v=21';
-import * as sync from './sync.js?v=21';
-import { ReaderView } from './reader.js?v=21';
+import * as db from './db.js?v=22';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=22';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=22';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=22';
+import { normalizeLang, hash, langName } from './text.js?v=22';
+import { Player } from './player.js?v=22';
+import * as covers from './covers.js?v=22';
+import * as sync from './sync.js?v=22';
+import { ReaderView } from './reader.js?v=22';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -53,7 +53,6 @@ window.addEventListener('unhandledrejection', (e) => {
 // ---------------------------------------------------------------- voices
 
 function voiceFor(book) {
-  if (book?.voice) return book.voice;
   const { primary } = normalizeLang(book?.lang);
   const s = getSettings();
   if (s.langVoices[primary]) return s.langVoices[primary];
@@ -380,7 +379,6 @@ $('file-input').onchange = async (e) => {
       const book = {
         id, title: meta.title, author: meta.author, format: meta.format,
         lang: prev?.lang || meta.lang, detectedLang: meta.lang, declaredLang: meta.declaredLang,
-        voice: prev?.voice || null,
         chapterCounts: counts, total,
         addedAt: existing?.addedAt || Date.now(), lastOpened: Date.now(), parserVersion: PARSER_VERSION,
       };
@@ -494,7 +492,7 @@ function renderLangVoices() {
       onPick: (name) => {
         updateSettings({ langVoices: { ...getSettings().langVoices, [p]: name } });
         renderLangVoices();
-        if (state.book && !state.book.voice && normalizeLang(state.book.lang).primary === p) player.paramsChanged();
+        if (state.book && normalizeLang(state.book.lang).primary === p) player.paramsChanged();
       },
     });
     box.appendChild(row);
@@ -597,23 +595,39 @@ function renderVoiceList() {
   list.replaceChildren();
   const gender = $('voice-gender').value;
   const native = (v) => !lang || langGroup(v.locale) === lang;
+  const favs = new Set(getSettings().favoriteVoices);
+  const fav = (v) => favs.has(v.name);
   const shown = state.voices.filter((v) => {
     // By default only voices whose own locale is this language. Multilingual
-    // voices from other locales are opt-in (there are a lot of them).
-    if (!native(v) && !(multi && v.multilingual)) return false;
+    // voices from other locales are opt-in (there are a lot of them), unless starred.
+    if (!native(v) && !(v.multilingual && (multi || fav(v)))) return false;
     if (gender && v.gender !== gender) return false;
     if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName} ${localeLabel(v.locale)}`.toLowerCase().includes(q)) return false;
     return true;
-  }).sort((a, b) => (native(b) - native(a)) || (b.multilingual - a.multilingual)
+  }).sort((a, b) => (fav(b) - fav(a)) || (native(b) - native(a)) || (b.multilingual - a.multilingual)
     || (localeRank(a.locale) - localeRank(b.locale)) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
+  let group = null;
   for (const v of shown.slice(0, 400)) {
+    const g = fav(v) ? 'Favorites' : (favs.size ? 'All voices' : null);
+    if (g && g !== group && shown.some(fav)) {
+      const h = document.createElement('li');
+      h.className = 'v-group';
+      h.textContent = g;
+      list.appendChild(h);
+    }
+    group = g;
     const li = document.createElement('li');
     if (v.name === pickerOpts?.selected) li.classList.add('selected');
-    li.innerHTML = '<div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
+    li.innerHTML = '<button class="btn small star" type="button"></button><div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
+    const star = li.querySelector('.star');
+    star.textContent = fav(v) ? '★' : '☆';
+    star.classList.toggle('on', fav(v));
+    star.setAttribute('aria-label', fav(v) ? 'Remove from favorites' : 'Add to favorites');
+    star.onclick = () => toggleFavorite(v.name);
     li.querySelector('.v-name').textContent = v.display;
     li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
       v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
-    const [playBtn, useBtn] = li.querySelectorAll('button');
+    const [, playBtn, useBtn] = li.querySelectorAll('button');
     playBtn.onclick = () => preview(v, playBtn);
     useBtn.onclick = () => {
       pickerOpts?.onPick(v.name);
@@ -622,6 +636,16 @@ function renderVoiceList() {
     list.appendChild(li);
   }
   if (!shown.length) list.innerHTML = '<li class="muted">No voices match.</li>';
+}
+function toggleFavorite(name) {
+  const favs = getSettings().favoriteVoices.filter((n) => n !== name);
+  if (favs.length === getSettings().favoriteVoices.length) favs.push(name);
+  updateSettings({ favoriteVoices: favs });
+  // Re-render in place; keep the scroll position so the list does not jump.
+  const list = $('voice-list');
+  const top = list.scrollTop;
+  renderVoiceList();
+  list.scrollTop = top;
 }
 $('voice-lang').onchange = renderVoiceList;
 $('voice-search').oninput = renderVoiceList;
@@ -687,8 +711,6 @@ function renderBookDialog() {
   sel.value = locale;
   const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
-  $('book-voice').textContent = b.voice ? voiceLabel(b.voice) : `Default for language — ${voiceLabel(voiceFor({ lang: b.lang }))}`;
-  $('book-voice-reset').hidden = !b.voice;
 }
 $('open-book-settings').onclick = () => { renderBookDialog(); $('book-dialog').showModal(); };
 
@@ -718,28 +740,6 @@ $('book-lang').onchange = async () => {
   if (wasPlaying) player.playFrom(state.pos.ch, 0);
 };
 
-$('book-voice-change').onclick = () => {
-  const b = state.book;
-  openVoicePicker({
-    lang: normalizeLang(b.lang).primary,
-    selected: b.voice || voiceFor(b),
-    title: 'Voice for this book',
-    onPick: async (name) => {
-      b.voice = name;
-      await db.put('books', b);
-      sync.markDirty();
-      renderBookDialog();
-      player.paramsChanged();
-    },
-  });
-};
-$('book-voice-reset').onclick = async () => {
-  state.book.voice = null;
-  await db.put('books', state.book);
-  sync.markDirty();
-  renderBookDialog();
-  player.paramsChanged();
-};
 $('book-clear-cache').onclick = async () => {
   await db.clearAudio(state.book.id);
   toast('Audio cache for this book cleared.');
@@ -770,7 +770,7 @@ $('export-backup').onclick = async () => {
     app: 'ads-reader',
     version: 1, exportedAt: new Date().toISOString(),
     settings: getSettings(),
-    books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, lang: b.lang, voice: b.voice, format: b.format })),
+    books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, lang: b.lang, format: b.format })),
     progress,
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -801,10 +801,6 @@ $('import-backup').onchange = async (e) => {
       const target = byId.get(p.bookId) || (m && byTitle.get(`${m.title}|${m.author}`));
       if (!target) continue;
       await db.put('progress', { ...p, bookId: target.id });
-      if (m && (m.voice !== undefined || m.lang)) {
-        if (m.voice) target.voice = m.voice;
-        await db.put('books', target);
-      }
       restored++;
     }
     toast(`Backup imported. Progress restored for ${restored} book(s).`);

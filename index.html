@@ -25,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=21">
+  <link rel="stylesheet" href="css/app.css?v=22">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=21"></script>
+  <script type="module" src="js/main.js?v=22"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -123,7 +123,7 @@
       </section>
 
       <section>
-        <h3>Default voice per language</h3>
+        <h3>Voice</h3>
         <div id="lang-voices"></div>
       </section>
 
@@ -272,13 +272,6 @@
         </select>
       </label>
       <p id="book-lang-note" class="small muted"></p>
-      <div class="field">Voice for this book
-        <div class="row">
-          <span id="book-voice" class="grow ellipsis"></span>
-          <button class="btn small" id="book-voice-change" type="button">Change</button>
-          <button class="btn small" id="book-voice-reset" type="button">Use default</button>
-        </div>
-      </div>
       <button class="btn" id="book-clear-cache" type="button">Clear this book's audio cache</button>
     </div>
   </dialog>

@@ -7,8 +7,8 @@
 // - Pushes are debounced; failures are retried quietly and only reported when
 //   sync has been failing for days.
 
-import * as db from './db.js?v=21';
-import { getSettings, replaceSettings } from './settings.js?v=21';
+import * as db from './db.js?v=22';
+import { getSettings, replaceSettings } from './settings.js?v=22';
 
 const TOKEN_KEY = 'ads.githubToken';
 const GIST_KEY = 'ads.gistId';
@@ -44,7 +44,7 @@ function setState(patch) {
 }
 export function onStateChange(fn) { listeners.add(fn); }
 
-/** Book metadata (language / voice choice) remembered from the gist, for re-imports. */
+/** Book metadata (language) remembered from the gist, for re-imports. */
 export function rememberedBook(id) {
   try { return (JSON.parse(localStorage.getItem(BOOKS_KEY) || '{}'))[id] || null; } catch { return null; }
 }
@@ -112,7 +112,7 @@ async function localPayload() {
   const [books, progress] = await Promise.all([db.getAll('books'), db.getAll('progress')]);
   return {
     settings: getSettings(),
-    books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, format: b.format, lang: b.lang, voice: b.voice || null })),
+    books: books.map((b) => ({ id: b.id, title: b.title, author: b.author, format: b.format, lang: b.lang })),
     progress,
   };
 }
