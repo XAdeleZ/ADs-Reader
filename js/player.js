@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=25';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=25';
-import { estimateSeconds, hash } from './text.js?v=25';
+import * as db from './db.js?v=26';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=26';
+import { estimateSeconds, hash } from './text.js?v=26';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -170,9 +170,39 @@ export class Player extends EventTarget {
     this._setState('paused');
   }
 
+  /** Start or continue; never pauses (for the system "play" control). */
+  play() {
+    if (this.state === 'playing' || this.state === 'loading') return;
+    if (this.state === 'paused' && this.current) return this.resume();
+    if (this.pos) return this.playFrom(this.pos.ch, this.pos.s);
+  }
+
   resume() {
-    if (!this.current) return this.pos && this.playFrom(this.pos.ch, this.pos.s);
-    this.audio.play().then(() => this._setState('playing')).catch((e) => this._playRejected(e));
+    const a = this.audio;
+    const pos = this.pos;
+    // After a long pause in the background WebKit may have dropped the media
+    // resource. Then play() does nothing useful: rebuild from the position.
+    const lost = !this.current || a.error || a.src !== this.current.url
+      || (a.readyState === 0 && a.networkState === 3 /* NETWORK_NO_SOURCE */);
+    if (lost) return pos && this.playFrom(pos.ch, pos.s);
+    const token = this.token;
+    const t0 = a.currentTime;
+    a.play().then(() => {
+      if (token !== this.token) return;
+      this._setState('playing');
+      // Watchdog: "playing" but the clock is not moving means a dead element.
+      setTimeout(() => {
+        if (token === this.token && this.state === 'playing' && !a.paused && !a.ended
+          && Math.abs(a.currentTime - t0) < 0.05 && this.pos) {
+          this.playFrom(this.pos.ch, this.pos.s);
+        }
+      }, 2500);
+    }).catch((e) => {
+      if (token !== this.token || e?.name === 'AbortError') return;
+      if (e?.name === 'NotAllowedError') return this._playRejected(e);
+      // Anything else (e.g. NotSupportedError): the resource is gone, rebuild.
+      if (this.pos) this.playFrom(this.pos.ch, this.pos.s);
+    });
   }
 
   retry() {
@@ -563,7 +593,7 @@ export class Player extends EventTarget {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported */ } };
-    set('play', () => this.toggle());
+    set('play', () => this.play());
     set('pause', () => this.pause());
     set('stop', () => this.pause());
     // Chapter switching needs the reader view, so main.js handles it.
