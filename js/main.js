@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=28';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=28';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=28';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=28';
-import { normalizeLang, hash, langName } from './text.js?v=28';
-import { Player } from './player.js?v=28';
-import * as covers from './covers.js?v=28';
-import * as sync from './sync.js?v=28';
-import { ReaderView } from './reader.js?v=28';
+import * as db from './db.js?v=29';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=29';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=29';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=29';
+import { normalizeLang, hash, langName } from './text.js?v=29';
+import { Player } from './player.js?v=29';
+import * as covers from './covers.js?v=29';
+import * as sync from './sync.js?v=29';
+import { ReaderView } from './reader.js?v=29';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -422,8 +422,6 @@ function openSettings() {
   $('set-prefetch').value = String(s.prefetch);
   $('set-autoscroll').checked = s.autoScroll;
   $('set-wakelock').checked = s.wakeLock;
-  $('set-font').value = s.fontSize;
-  $('set-theme').value = s.theme || 'auto';
   renderSyncSettings();
   $('set-cache').value = s.cacheMB;
   $('key-status').textContent = state.voices ? `${state.voices.length} voices loaded.` : '';
@@ -732,7 +730,16 @@ $('open-toc').onclick = () => {
 
 // ---------------------------------------------------------------- book settings
 
+function renderDisplayControls(s = getSettings()) {
+  $('set-font').value = s.fontSize;
+  $('font-val').textContent = `${s.fontSize}px`;
+  $('set-theme').value = s.theme || 'auto';
+}
+// Keep the controls in step with the header theme button and with sync.
+onSettingsChange((s) => renderDisplayControls(s));
+
 function renderBookDialog() {
+  renderDisplayControls();
   const b = state.book;
   const locale = normalizeLang(b.lang).locale;
   const sel = $('book-lang');

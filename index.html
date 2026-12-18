@@ -25,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=28">
+  <link rel="stylesheet" href="css/app.css?v=29">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=28"></script>
+  <script type="module" src="js/main.js?v=29"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -59,7 +59,7 @@
         <span id="reader-chapter" class="ellipsis"></span>
       </div>
       <button class="btn icon" id="open-toc" aria-label="Contents" title="Contents"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1" fill="currentColor"/><circle cx="3.5" cy="12" r="1" fill="currentColor"/><circle cx="3.5" cy="18" r="1" fill="currentColor"/></svg></button>
-      <button class="btn icon" id="open-book-settings" aria-label="Book settings" title="Book settings"><span class="ico-text">Aa</span></button>
+      <button class="btn icon" id="open-book-settings" aria-label="Text and book settings" title="Text and book settings"><span class="ico-text">Aa</span></button>
       <button class="btn icon" id="theme-toggle" aria-label="Toggle dark mode" title="Day / night"><svg class="ico ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="ico ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.2M12 19.8V22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2 12h2.2M19.8 12H22M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg></button>
       <button class="btn icon" id="reader-settings" aria-label="Settings" title="Settings"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
     </header>
@@ -160,20 +160,6 @@
       </section>
 
       <section>
-        <h3>Display</h3>
-        <label class="field">Appearance
-          <select id="set-theme">
-            <option value="auto">Auto (follow system)</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-        <label class="field">Text size
-          <input id="set-font" type="range" min="14" max="30" step="1">
-        </label>
-      </section>
-
-      <section>
         <h3>Audio cache</h3>
         <p class="small">Synthesized audio is saved so re-listening costs nothing. <span id="cache-usage" class="muted"></span></p>
         <label class="field">Maximum size (MB)
@@ -258,10 +244,25 @@
   <!-- ============================== Book settings ========================= -->
   <dialog id="book-dialog" class="sheet">
     <form method="dialog" class="sheet-head">
-      <h2>This book</h2>
+      <h2>Reading</h2>
       <button class="btn" value="close">Done</button>
     </form>
     <div class="sheet-body">
+      <section>
+        <h3>Display</h3>
+        <label class="field">Text size <span id="font-val" class="muted"></span>
+          <input id="set-font" type="range" min="14" max="30" step="1">
+        </label>
+        <label class="field">Appearance
+          <select id="set-theme">
+            <option value="auto">Auto (follow system)</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+      </section>
+      <section>
+      <h3>This book</h3>
       <label class="field">Language
         <select id="book-lang">
           <option value="zh-CN">简体中文</option>
@@ -273,6 +274,7 @@
       </label>
       <p id="book-lang-note" class="small muted"></p>
       <button class="btn" id="book-clear-cache" type="button">Clear this book's audio cache</button>
+      </section>
     </div>
   </dialog>
 
