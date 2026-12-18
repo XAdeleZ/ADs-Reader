@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=40';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=40';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=40';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=40';
-import { normalizeLang, hash, langName } from './text.js?v=40';
-import { Player } from './player.js?v=40';
-import * as covers from './covers.js?v=40';
-import * as sync from './sync.js?v=40';
-import { ReaderView } from './reader.js?v=40';
+import * as db from './db.js?v=41';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=41';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=41';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=41';
+import { normalizeLang, hash, langName } from './text.js?v=41';
+import { Player } from './player.js?v=41';
+import * as covers from './covers.js?v=41';
+import * as sync from './sync.js?v=41';
+import { ReaderView } from './reader.js?v=41';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -50,8 +50,25 @@ function toast(msg, ms = 3500) {
 const nativeShowModal = HTMLDialogElement.prototype.showModal;
 HTMLDialogElement.prototype.showModal = function showModal() {
   nativeShowModal.call(this);
+  if (this.classList.contains('sheet')) fitSheet(this);
   this.focus({ preventScroll: true });
 };
+
+/** Size a sheet's scrolling body to what is left under its fixed header. */
+function fitSheet(dlg) {
+  const body = dlg.querySelector('.sheet-body');
+  if (!body) return;
+  body.style.maxHeight = body.style.minHeight = '';
+  const cs = getComputedStyle(dlg);
+  const top = body.offsetTop;
+  const maxH = parseFloat(cs.maxHeight) || window.innerHeight * 0.88;
+  const minH = parseFloat(cs.minHeight) || 0;
+  body.style.maxHeight = `${Math.max(120, maxH - top)}px`;
+  body.style.minHeight = `${Math.max(0, minH - top)}px`;
+}
+window.addEventListener('resize', () => {
+  for (const d of document.querySelectorAll('dialog.sheet[open]')) fitSheet(d);
+});
 
 window.addEventListener('unhandledrejection', (e) => {
   console.error(e.reason);
@@ -911,7 +928,7 @@ window.addEventListener('scroll', resetPageScroll, { passive: true });
 // (top bar, player bar, an empty shelf) — that drags the header off screen.
 // Only let a drag through inside real scroll areas, and only if that area can
 // actually move in the drag direction; sliders/inputs keep working.
-const SCROLLERS = '#reader-scroll, .book-list, .pop-scroll, dialog[open]';
+const SCROLLERS = '#reader-scroll, .book-list, .pop-scroll, .sheet-body, dialog[open]';
 let touchY = 0;
 document.addEventListener('touchstart', (e) => { touchY = e.touches[0]?.clientY || 0; }, { passive: true });
 document.addEventListener('touchmove', (e) => {

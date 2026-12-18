@@ -176,16 +176,17 @@ button, input, select { font: inherit; color: inherit; }
 .player-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- dialogs (bottom sheets) ----------
-   Plain block layout on purpose: the dialog itself scrolls and the header is
-   sticky. Flex-column sizing inside an auto-height <dialog> collapsed the
-   sheet to a thin strip on iPad WebKit. */
+   Plain block layout on purpose: flex-column sizing inside an auto-height
+   <dialog> collapsed the sheet to a thin strip on iPad WebKit. Only the body
+   scrolls (its height is set in fitSheet() in main.js), so the header and
+   filters stay put even while iOS bounces the list at its ends. */
 dialog.sheet {
   border: 0; padding: 0; margin: auto;
   width: min(560px, 100vw); max-width: 100vw;
   min-height: min(60vh, 520px);
   max-height: 88vh;
   max-height: 88dvh;
-  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  overflow: hidden;
   border-radius: 14px;
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
@@ -248,7 +249,7 @@ dialog::backdrop { background: rgba(0,0,0,0.35); }
   position: sticky; top: 0; z-index: 3; background: var(--panel);
 }
 .sheet-head h2 { font-size: 1.1em; margin: 0; }
-.sheet-body { padding: 6px 14px calc(16px + var(--safe-b)); }
+.sheet-body { padding: 6px 14px calc(16px + var(--safe-b)); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .sheet-body section { padding: 8px 0 14px; border-bottom: 1px solid var(--line); }
 .sheet-body section:last-child { border-bottom: 0; }
 .sheet-body h3 { font-size: 0.95em; margin: 8px 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
@@ -265,7 +266,7 @@ input[type=range] { width: 100%; }
 .lang-voice .lang { width: 5.5em; flex: none; font-weight: 600; }
 .lang-voice .name { flex: 1; min-width: 0; }
 
-.sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; position: sticky; top: 58px; z-index: 2; background: var(--panel); }
+.sheet-filters { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; background: var(--panel); }
 .sheet-filters select { width: auto; flex: 1 1 8em; }
 .sheet-filters input[type=search] { flex: 2 1 10em; width: auto; }
 .voice-list, .toc-list { list-style: none; margin: 0; }
