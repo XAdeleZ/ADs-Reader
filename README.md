@@ -38,7 +38,7 @@ Home Screen to use it like an app.
 
 ## Requirements
 
-- An Azure Speech resource (the free F0 tier works).
+- An Azure Speech resource (key and region).
 - Safari or Chrome on iPad. Desktop browsers work too.
 
 ## Privacy
