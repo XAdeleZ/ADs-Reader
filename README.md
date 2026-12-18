@@ -9,6 +9,12 @@ highlights each sentence as it is spoken. It runs entirely in the browser:
 no server, no account, nothing to install. Open the page, or add it to the
 Home Screen to use it like an app.
 
+<p align="center"><b><a href="https://xadelez.github.io/ADs-Reader/">Open AD's Reader →</a></b></p>
+
+> This is my personal build, used every day and provided as is: it may change at
+> any time. For a version that only changes when you want it to, host your own
+> copy (see below).
+
 ## Features
 
 **Reading**
@@ -38,8 +44,25 @@ Home Screen to use it like an app.
 
 ## Requirements
 
-- An Azure Speech resource (key and region).
+- An Azure Speech resource (key and region). See Microsoft's
+  [Speech service documentation](https://learn.microsoft.com/azure/ai-services/speech-service/).
 - Safari or Chrome on iPad. Desktop browsers work too.
+
+## Getting started
+
+1. Open the page and tap **Settings**. Enter your Azure key and region, then tap
+   **Save & load voices**.
+2. Pick a voice for each language you read.
+3. Tap **Import** and choose an EPUB or TXT file. The book opens; tap ▶ to listen.
+4. Optional: in Safari, Share → **Add to Home Screen** to use it like an app.
+
+## Host your own copy
+
+The app is a set of static files, so any static host works. With GitHub Pages:
+fork this repository, then in the fork go to Settings → Pages and deploy from the
+`main` branch, folder `/ (root)`. Each copy has its own data: books and progress
+do not move between copies, but a backup export / import or the gist sync carries
+them over.
 
 ## Privacy
 
