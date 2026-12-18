@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=23';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=23';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=23';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=23';
-import { normalizeLang, hash, langName } from './text.js?v=23';
-import { Player } from './player.js?v=23';
-import * as covers from './covers.js?v=23';
-import * as sync from './sync.js?v=23';
-import { ReaderView } from './reader.js?v=23';
+import * as db from './db.js?v=25';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=25';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=25';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=25';
+import { normalizeLang, hash, langName } from './text.js?v=25';
+import { Player } from './player.js?v=25';
+import * as covers from './covers.js?v=25';
+import * as sync from './sync.js?v=25';
+import { ReaderView } from './reader.js?v=25';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -597,62 +597,84 @@ function renderVoiceList() {
   const native = (v) => !lang || langGroup(v.locale) === lang;
   const favs = new Set(getSettings().favoriteVoices);
   const fav = (v) => favs.has(v.name);
-  const shown = state.voices.filter((v) => {
-    // By default only voices whose own locale is this language. Multilingual
-    // voices from other locales are opt-in (there are a lot of them), unless starred.
-    if (!native(v) && !(v.multilingual && (multi || fav(v)))) return false;
-    if (gender && v.gender !== gender) return false;
-    if (q && !`${v.name} ${v.display} ${v.locale} ${v.localeName} ${localeLabel(v.locale)}`.toLowerCase().includes(q)) return false;
-    return true;
-  }).sort((a, b) => (fav(b) - fav(a)) || (native(b) - native(a)) || (b.multilingual - a.multilingual)
-    || (localeRank(a.locale) - localeRank(b.locale)) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name));
-  let group = null;
-  for (const v of shown.slice(0, 400)) {
-    const g = fav(v) ? 'Favorites' : (favs.size ? 'All voices' : null);
-    if (g && g !== group && shown.some(fav)) {
-      const h = document.createElement('li');
-      h.className = 'v-group';
-      h.textContent = g;
-      list.appendChild(h);
-    }
-    group = g;
-    const li = document.createElement('li');
-    if (v.name === pickerOpts?.selected) li.classList.add('selected');
-    li.innerHTML = '<button class="btn small star" type="button"></button><div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
-    const star = li.querySelector('.star');
-    star.textContent = fav(v) ? '★' : '☆';
-    star.classList.toggle('on', fav(v));
-    star.setAttribute('aria-label', fav(v) ? 'Remove from favorites' : 'Add to favorites');
-    star.onclick = () => toggleFavorite(v.name);
-    li.querySelector('.v-name').textContent = v.display;
-    li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
-      v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
-    const [, playBtn, useBtn] = li.querySelectorAll('button');
-    if (v.name === pickerOpts?.selected) {
-      // The voice in use: show it as a state, not an action.
-      useBtn.textContent = 'Using';
-      useBtn.classList.remove('primary');
-      useBtn.classList.add('using');
-      useBtn.disabled = true;
-    }
-    playBtn.onclick = () => preview(v, playBtn);
-    useBtn.onclick = () => {
-      pickerOpts?.onPick(v.name);
-      $('voice-dialog').close();
-    };
-    list.appendChild(li);
+  const sortVoices = (a, b) => (native(b) - native(a)) || (b.multilingual - a.multilingual)
+    || (localeRank(a.locale) - localeRank(b.locale)) || a.locale.localeCompare(b.locale) || a.name.localeCompare(b.name);
+  const matches = (v) => (!gender || v.gender === gender)
+    && (!q || `${v.name} ${v.display} ${v.locale} ${v.localeName} ${localeLabel(v.locale)}`.toLowerCase().includes(q));
+  // By default only voices whose own locale is this language. Multilingual
+  // voices from other locales are opt-in (there are a lot of them); a search
+  // still finds the starred ones, since the Favorites group is hidden then.
+  const all = state.voices.filter((v) => (native(v) || (v.multilingual && (multi || (q && fav(v))))) && matches(v)).sort(sortVoices);
+  // Favorites get their own group on top (also starred multilingual voices from
+  // other languages). They stay in the full list too, so starring never moves a
+  // row away from under your finger. While searching, show one flat list.
+  const starred = q ? [] : state.voices.filter((v) => fav(v) && (native(v) || v.multilingual) && matches(v)).sort(sortVoices);
+
+  const header = (text) => {
+    const h = document.createElement('li');
+    h.className = 'v-group';
+    h.textContent = text;
+    list.appendChild(h);
+  };
+  if (starred.length) {
+    header('Favorites');
+    for (const v of starred) list.appendChild(voiceRow(v, fav(v), 'fav'));
+    header('All voices');
   }
-  if (!shown.length) list.innerHTML = '<li class="muted">No voices match.</li>';
+  for (const v of all.slice(0, 400)) list.appendChild(voiceRow(v, fav(v), 'all'));
+  if (!all.length && !starred.length) list.innerHTML = '<li class="muted">No voices match.</li>';
 }
-function toggleFavorite(name) {
+
+function voiceRow(v, isFav, section) {
+  const li = document.createElement('li');
+  li.dataset.voice = v.name;
+  li.dataset.section = section;
+  if (v.name === pickerOpts?.selected) li.classList.add('selected');
+  li.innerHTML = '<button class="btn small star" type="button"></button><div class="v-main"><div class="v-name"></div><div class="v-sub"></div></div><button class="btn small" type="button">▶︎</button><button class="btn small primary" type="button">Use</button>';
+  const star = li.querySelector('.star');
+  star.textContent = isFav ? '★' : '☆';
+  star.classList.toggle('on', isFav);
+  star.setAttribute('aria-label', isFav ? 'Remove from favorites' : 'Add to favorites');
+  star.onclick = () => toggleFavorite(v.name, li);
+  li.querySelector('.v-name').textContent = v.display;
+  li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
+    v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
+  const [, playBtn, useBtn] = li.querySelectorAll('button');
+  if (v.name === pickerOpts?.selected) {
+    // The voice in use: show it as a state, not an action.
+    useBtn.textContent = 'Using';
+    useBtn.classList.remove('primary');
+    useBtn.classList.add('using');
+    useBtn.disabled = true;
+  }
+  playBtn.onclick = () => preview(v, playBtn);
+  useBtn.onclick = () => {
+    pickerOpts?.onPick(v.name);
+    $('voice-dialog').close();
+  };
+  return li;
+}
+
+function scrollParent(el) {
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const o = getComputedStyle(n).overflowY;
+    if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight) return n;
+  }
+  return document.scrollingElement;
+}
+
+function toggleFavorite(name, row) {
   const favs = getSettings().favoriteVoices.filter((n) => n !== name);
   if (favs.length === getSettings().favoriteVoices.length) favs.push(name);
   updateSettings({ favoriteVoices: favs });
-  // Re-render in place; keep the scroll position so the list does not jump.
-  const list = $('voice-list');
-  const top = list.scrollTop;
+  // Re-render, then scroll so the tapped row stays exactly where it was on
+  // screen (the Favorites group above it may have grown or shrunk).
+  const scroller = scrollParent(row);
+  const before = row.getBoundingClientRect().top;
+  const { section } = row.dataset;
   renderVoiceList();
-  list.scrollTop = top;
+  const same = [...$('voice-list').children].find((li) => li.dataset.voice === name && li.dataset.section === section);
+  if (same && scroller) scroller.scrollTop += same.getBoundingClientRect().top - before;
 }
 $('voice-lang').onchange = renderVoiceList;
 $('voice-search').oninput = renderVoiceList;
