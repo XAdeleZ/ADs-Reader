@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=26';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=26';
-import { estimateSeconds, hash } from './text.js?v=26';
+import * as db from './db.js?v=27';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=27';
+import { estimateSeconds, hash } from './text.js?v=27';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,6 +34,8 @@ function makeSilentWav(seconds = 1) {
   new Uint8Array(buf, 44).fill(128); // 8-bit PCM silence
   return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 }
+
+const SOFT_PAUSE_MS = 20 * 60 * 1000; // keep the session alive this long while paused
 
 export class Player extends EventTarget {
   /**
@@ -94,6 +96,7 @@ export class Player extends EventTarget {
   }
 
   stop() {
+    this._endSoftPause();
     this.token++;
     this._clearPrefetch();
     this.waitingNext = null;
@@ -109,6 +112,7 @@ export class Player extends EventTarget {
 
   async playFrom(ch, s) {
     if (!this.book) return;
+    this._endSoftPause();
     const token = ++this.token;
     this.waitingNext = null;
     this.error = null;
@@ -163,11 +167,49 @@ export class Player extends EventTarget {
       // The element holds the silent bridge clip now, so drop the old entry:
       // resuming will restart from this.pos.
       this._setCurrent(null);
+      this._softPause();
       this._setState('paused');
       return;
     }
-    try { this.audio.pause(); } catch { /* ignore */ }
+    this._softPause();
     this._setState('paused');
+  }
+
+  /**
+   * Pause without stopping the element. iOS (notably home-screen web apps)
+   * does not let a page start audio again from the background once it has
+   * really paused: the lock-screen Play button would only work after
+   * returning to the app. So "pause" switches to a silent loop instead; the
+   * element keeps playing and resuming is just a source switch, like moving
+   * to the next segment. After a while it really pauses to save battery.
+   */
+  _softPause() {
+    const a = this.audio;
+    clearTimeout(this._softTimer);
+    if (!this.unlocked) {
+      try { a.pause(); } catch { /* ignore */ }
+      return;
+    }
+    this.softPaused = true;
+    this.bridging = true;
+    a.loop = true;
+    if (!this._isSilent()) a.src = this.silentUrl;
+    if (a.paused) a.play().catch(() => {});
+    this._softTimer = setTimeout(() => {
+      if (this.softPaused) { try { a.pause(); } catch { /* ignore */ } }
+    }, SOFT_PAUSE_MS);
+  }
+
+  _endSoftPause() {
+    clearTimeout(this._softTimer);
+    this.softPaused = false;
+  }
+
+  /** Is the saved position inside the segment we hold? (It moves when the
+   *  user changes chapter or sentence while paused.) */
+  _posInCurrent() {
+    const c = this.current;
+    return !!(c && this.pos && this.pos.ch === c.plan.ch && this.pos.s >= c.plan.start && this.pos.s < c.plan.end);
   }
 
   /** Start or continue; never pauses (for the system "play" control). */
@@ -180,6 +222,13 @@ export class Player extends EventTarget {
   resume() {
     const a = this.audio;
     const pos = this.pos;
+    if (!this._posInCurrent()) return pos && this.playFrom(pos.ch, pos.s);
+    if (this.softPaused) {
+      // Switch from the silent loop back to the speech, at the current sentence.
+      this._endSoftPause();
+      this._playEntry(this.current.entry, this.current.plan, pos.s, this.token);
+      return;
+    }
     // After a long pause in the background WebKit may have dropped the media
     // resource. Then play() does nothing useful: rebuild from the position.
     const lost = !this.current || a.error || a.src !== this.current.url
