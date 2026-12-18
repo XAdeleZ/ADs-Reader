@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=22';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=22';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=22';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=22';
-import { normalizeLang, hash, langName } from './text.js?v=22';
-import { Player } from './player.js?v=22';
-import * as covers from './covers.js?v=22';
-import * as sync from './sync.js?v=22';
-import { ReaderView } from './reader.js?v=22';
+import * as db from './db.js?v=23';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=23';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=23';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=23';
+import { normalizeLang, hash, langName } from './text.js?v=23';
+import { Player } from './player.js?v=23';
+import * as covers from './covers.js?v=23';
+import * as sync from './sync.js?v=23';
+import { ReaderView } from './reader.js?v=23';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -628,6 +628,13 @@ function renderVoiceList() {
     li.querySelector('.v-sub').textContent = [localeLabel(v.locale, v.localeName), GENDER_LABELS[v.gender] || v.gender,
       v.multilingual ? 'Multilingual' : '', v.name].filter(Boolean).join(' · ');
     const [, playBtn, useBtn] = li.querySelectorAll('button');
+    if (v.name === pickerOpts?.selected) {
+      // The voice in use: show it as a state, not an action.
+      useBtn.textContent = 'Using';
+      useBtn.classList.remove('primary');
+      useBtn.classList.add('using');
+      useBtn.disabled = true;
+    }
     playBtn.onclick = () => preview(v, playBtn);
     useBtn.onclick = () => {
       pickerOpts?.onPick(v.name);

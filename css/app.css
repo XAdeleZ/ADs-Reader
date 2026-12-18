@@ -228,6 +228,7 @@ input[type=range] { width: 100%; }
 .voice-list li.v-group { font-size: 0.8em; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 14px 0 6px; }
 .voice-list .star { border: none; background: none; padding: 4px; min-width: 32px; font-size: 1.25em; line-height: 1; color: var(--muted); }
 .voice-list .star.on { color: #d9a128; }
+.voice-list .btn.using, .voice-list .btn.using:disabled { opacity: 1; background: none; border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .toc-list li { padding: 12px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .toc-list li.current { color: var(--accent); font-weight: 600; }
 
