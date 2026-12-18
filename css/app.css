@@ -70,6 +70,8 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 .btn.small { min-height: 32px; padding: 4px 10px; font-size: 0.9em; }
 .btn.icon { min-width: 44px; padding: 6px 10px; font-size: 1.15em; }
+/* An instant action, not a menu: no border, a little apart from the menu buttons. */
+.btn.icon.ghost { border-color: transparent; background: none; margin-right: 6px; }
 .ico { width: 22px; height: 22px; display: block; flex: none; }
 .ico-sun { display: none; }
 :root[data-theme="dark"] .ico-moon { display: none; }

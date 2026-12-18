@@ -2,7 +2,7 @@
 // Audio is never played by the SDK: we pass a null AudioConfig and take the MP3
 // bytes from the result, then hand them to our single <audio> element.
 
-import { escapeXml } from './text.js?v=35';
+import { escapeXml } from './text.js?v=36';
 
 export class TtsError extends Error {
   /** kind: 'auth' | 'quota' | 'network' | 'timeout' | 'bad-request' | 'unknown' */
