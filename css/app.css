@@ -188,11 +188,40 @@ dialog.sheet {
   background: var(--panel); color: var(--fg);
   box-shadow: 0 10px 40px rgba(0,0,0,0.3);
 }
-#toc-dialog, #book-dialog { min-height: 0; }
-/* The reading panel sits low and keeps the page visible, so text size and
-   theme changes can be seen live above it. */
-#book-dialog { margin: auto auto 0; border-radius: 14px 14px 0 0; max-height: 60vh; max-height: 60dvh; }
-#book-dialog::backdrop { background: rgba(0,0,0,0.08); }
+#toc-dialog { min-height: 0; }
+/* ---------- Aa popover ---------- */
+dialog.pop {
+  position: fixed; inset: auto; margin: 0; padding: 4px 14px 10px;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); color: var(--fg);
+  box-shadow: 0 8px 30px rgba(0,0,0,0.22);
+  overflow: visible;
+}
+dialog.pop::backdrop { background: transparent; }
+dialog.pop::before { /* arrow */
+  content: ''; position: absolute; top: -7px; left: calc(var(--arrow-x, 50%) - 7px);
+  width: 12px; height: 12px; transform: rotate(45deg);
+  background: var(--panel); border-left: 1px solid var(--line); border-top: 1px solid var(--line);
+}
+dialog.pop[open] { animation: pop-in 0.14s ease-out; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+dialog.pop section { padding: 10px 0; border-bottom: 1px solid var(--line); }
+dialog.pop section:last-child { border-bottom: 0; }
+dialog.pop h3 { font-size: 0.8em; margin: 2px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+dialog.pop .field { margin: 6px 0; }
+.font-row { display: flex; align-items: center; gap: 10px; }
+.font-row input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.font-a { font-family: Georgia, serif; color: var(--fg); line-height: 1; }
+.small-a { font-size: 14px; }
+.big-a { font-size: 24px; }
+.segmented { display: flex; margin-top: 12px; padding: 2px; border-radius: 9px; background: var(--line); }
+.segmented button {
+  flex: 1; border: 0; background: none; color: var(--fg); font: inherit; font-size: 0.9em;
+  padding: 6px 0; border-radius: 7px; cursor: pointer;
+}
+.segmented button[aria-checked="true"] { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,0.18); font-weight: 600; }
+:root[data-theme="dark"] .segmented { background: #161616; }
+:root[data-theme="dark"] .segmented button[aria-checked="true"] { background: #3a3a3a; }
 dialog::backdrop { background: rgba(0,0,0,0.35); }
 @media (max-width: 600px) {
   dialog.sheet { margin: auto 0 0; width: 100vw; border-radius: 14px 14px 0 0; max-height: 92vh; max-height: 92dvh; }

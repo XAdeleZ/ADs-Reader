@@ -25,11 +25,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=29">
+  <link rel="stylesheet" href="css/app.css?v=32">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=29"></script>
+  <script type="module" src="js/main.js?v=32"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -241,27 +241,21 @@
     <ul id="toc-list" class="toc-list sheet-body"></ul>
   </dialog>
 
-  <!-- ============================== Book settings ========================= -->
-  <dialog id="book-dialog" class="sheet">
-    <form method="dialog" class="sheet-head">
-      <h2>Reading</h2>
-      <button class="btn" value="close">Done</button>
-    </form>
-    <div class="sheet-body">
-      <section>
-        <h3>Display</h3>
-        <label class="field">Text size <span id="font-val" class="muted"></span>
-          <input id="set-font" type="range" min="14" max="30" step="1">
-        </label>
-        <label class="field">Appearance
-          <select id="set-theme">
-            <option value="auto">Auto (follow system)</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-      </section>
-      <section>
+  <!-- ============================== Reading popover (Aa) ================= -->
+  <dialog id="book-dialog" class="pop" aria-label="Reading settings">
+    <section>
+      <div class="font-row">
+        <span class="font-a small-a" aria-hidden="true">A</span>
+        <input id="set-font" type="range" min="14" max="30" step="1" aria-label="Text size">
+        <span class="font-a big-a" aria-hidden="true">A</span>
+      </div>
+      <div class="segmented" id="set-theme" role="radiogroup" aria-label="Appearance">
+        <button type="button" data-theme="auto" role="radio">Auto</button>
+        <button type="button" data-theme="light" role="radio">Light</button>
+        <button type="button" data-theme="dark" role="radio">Dark</button>
+      </div>
+    </section>
+    <section>
       <h3>This book</h3>
       <label class="field">Language
         <select id="book-lang">
@@ -273,9 +267,8 @@
         </select>
       </label>
       <p id="book-lang-note" class="small muted"></p>
-      <button class="btn" id="book-clear-cache" type="button">Clear this book's audio cache</button>
-      </section>
-    </div>
+      <button class="btn small" id="book-clear-cache" type="button">Clear this book's audio cache</button>
+    </section>
   </dialog>
 
   <div id="toast" class="toast" hidden></div>

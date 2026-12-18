@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=29';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=29';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=29';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=29';
-import { normalizeLang, hash, langName } from './text.js?v=29';
-import { Player } from './player.js?v=29';
-import * as covers from './covers.js?v=29';
-import * as sync from './sync.js?v=29';
-import { ReaderView } from './reader.js?v=29';
+import * as db from './db.js?v=32';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=32';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=32';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=32';
+import { normalizeLang, hash, langName } from './text.js?v=32';
+import { Player } from './player.js?v=32';
+import * as covers from './covers.js?v=32';
+import * as sync from './sync.js?v=32';
+import { ReaderView } from './reader.js?v=32';
 
 const $ = (id) => document.getElementById(id);
 const LANG_LABELS = { en: 'English', zh: 'Chinese', ja: 'Japanese' }; // display order
@@ -544,7 +544,7 @@ function applyVisualSettings(s) {
 $('theme-toggle').onclick = () => {
   updateSettings({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' });
 };
-$('set-theme').onchange = () => updateSettings({ theme: $('set-theme').value });
+$('set-theme').onclick = (e) => { const t = e.target.closest('button')?.dataset.theme; if (t) updateSettings({ theme: t }); };
 onSettingsChange(applyVisualSettings);
 applyVisualSettings(getSettings());
 
@@ -732,8 +732,9 @@ $('open-toc').onclick = () => {
 
 function renderDisplayControls(s = getSettings()) {
   $('set-font').value = s.fontSize;
-  $('font-val').textContent = `${s.fontSize}px`;
-  $('set-theme').value = s.theme || 'auto';
+  for (const btn of $('set-theme').querySelectorAll('button')) {
+    btn.setAttribute('aria-checked', String(btn.dataset.theme === (s.theme || 'auto')));
+  }
 }
 // Keep the controls in step with the header theme button and with sync.
 onSettingsChange((s) => renderDisplayControls(s));
@@ -748,7 +749,33 @@ function renderBookDialog() {
   const src = b.declaredLang ? `EPUB declares "${b.declaredLang}" (${langName(b.declaredLang)}).` : `Detected from text: ${langName(b.detectedLang)}.`;
   $('book-lang-note').textContent = src;
 }
-$('open-book-settings').onclick = () => { renderBookDialog(); $('book-dialog').showModal(); };
+// The Aa panel is a small popover hanging under its button.
+function placePopover() {
+  const dlg = $('book-dialog');
+  const r = $('open-book-settings').getBoundingClientRect();
+  const w = Math.min(320, window.innerWidth - 16);
+  const left = Math.max(8, Math.min(r.right - w / 2 - r.width / 2, window.innerWidth - w - 8));
+  dlg.style.width = `${w}px`;
+  dlg.style.left = `${left}px`;
+  dlg.style.top = `${r.bottom + 8}px`;
+  dlg.style.maxHeight = `${window.innerHeight - r.bottom - 16}px`;
+  // Point the little arrow at the button.
+  dlg.style.setProperty('--arrow-x', `${r.left + r.width / 2 - left}px`);
+}
+$('open-book-settings').onclick = () => {
+  renderBookDialog();
+  placePopover();
+  $('book-dialog').showModal();
+};
+window.addEventListener('resize', () => { if ($('book-dialog').open) placePopover(); });
+// Tap outside closes it. A backdrop tap targets the dialog itself, and so does
+// a tap on its padding, so check the position too.
+$('book-dialog').addEventListener('click', (e) => {
+  const d = e.currentTarget;
+  if (e.target !== d) return;
+  const r = d.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+});
 
 $('book-lang').onchange = async () => {
   const b = state.book;
