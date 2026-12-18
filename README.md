@@ -1,38 +1,86 @@
-# AD's Reader
+<p align="center"><img src="icons/icon-192.png" width="96" height="96" alt=""></p>
 
-A browser-only EPUB/TXT read-along app that uses **your own Azure Speech key**.
-Made for iPad (Chrome/Safari, WebKit), including Split View and background playback.
+<h1 align="center">AD's Reader</h1>
 
-- No build step: plain ES modules. Vendored libraries live in `vendor/`
-  (JSZip 3.10.2, Microsoft Cognitive Services Speech SDK 1.53.0, both MIT).
-- Your Azure key is stored only in the browser's localStorage. It is never in this repository.
+<p align="center">A read-along e-book player for iPad, powered by your own Azure Speech key.</p>
 
-## How playback works
+AD's Reader reads your EPUB and TXT books aloud with Azure's neural voices and
+highlights each sentence as it is spoken. It runs entirely in the browser:
+no server, no account, nothing to install. Open the page, or add it to the
+Home Screen to use it like an app.
 
-- Each chapter is cut into segments of about 1–3 minutes of speech. One segment is one
-  Azure request and one MP3. A `<bookmark>` before every sentence gives the sentence
-  start times, so highlighting follows `audio.currentTime`.
-- One `<audio>` element plays everything (no Web Audio). While a segment plays, the
-  next one is synthesized and cached in IndexedDB, so the switch at the end needs no network.
-- If the next segment is not ready yet, a silent clip loops on the same element so iOS
-  keeps the audio session alive until the real audio arrives.
-- Pausing switches to that silent loop for up to 20 minutes instead of stopping the
-  element ("soft pause"): iOS home-screen apps cannot start audio again from the
-  background, so this is what lets the lock screen / Control Center resume playback.
-- Audio is cached in IndexedDB (size cap in Settings), so re-listening costs nothing.
-- MediaSession: play/pause, previous/next chapter, back/forward one sentence, book cover as artwork.
-- Optional sync: reading progress and settings are saved automatically to a private GitHub gist
-  (fine-grained token with "Gists: Read and write"). The Azure key and the books are never uploaded.
+## Features
 
-## Deploy (GitHub Pages)
+**Reading**
+- EPUB and TXT, in Chinese, Japanese and English (the book's language is detected
+  automatically and can be changed per book).
+- The sentence being read is highlighted, and the page follows it.
+- Tap any sentence to start reading from there.
+- Adjustable text size, light / dark / automatic theme, table of contents.
+- Reading position is saved automatically for every book.
 
-1. Push this folder to a public GitHub repository.
-2. Repository → Settings → Pages → Source: "Deploy from a branch", Branch: `main`, folder `/ (root)`.
-3. Open `https://<user>.github.io/<repo>/`.
+**Listening**
+- All Azure neural voices, including multilingual and HD voices. Pick one voice per
+  language, preview voices before using them, and star favorites.
+- Adjustable speaking rate and pitch.
+- Keeps playing in the background and with the screen locked. The lock screen and
+  Control Center show the book cover and the chapter, with play / pause,
+  previous / next chapter, and back / forward one sentence.
+- Synthesized audio is cached on the device, so listening again costs nothing
+  (the cache size is adjustable).
 
-## Local test
+**Your data**
+- Books, progress and settings stay on the device (IndexedDB / localStorage).
+- Optional sync of reading progress and settings to a private GitHub gist, so
+  nothing is lost if the browser clears its data.
+- Manual backup export and import.
+- Works in narrow Split View windows (down to 320px wide).
 
-```
-python3 -m http.server 8000
-```
-then open http://localhost:8000.
+## Requirements
+
+- An Azure Speech resource (the free F0 tier works).
+- Safari or Chrome on iPad. Desktop browsers work too.
+
+## Privacy
+
+- Your Azure key is stored only in this browser and is sent only to Azure.
+  It is never part of backups or the synced gist.
+- Book text goes only to Azure, sentence by sentence, to be synthesized.
+  The books themselves are never uploaded anywhere.
+- Sync is off by default. When it is on, it uses a GitHub token you provide and
+  stores reading progress and settings in a private gist in your own account.
+
+## How it works
+
+- No build step: plain ES modules and CSS, with vendored libraries in `vendor/`.
+- Each chapter is cut into segments of about 1–3 minutes of speech. One segment is
+  one Azure request and one MP3. A bookmark before every sentence gives each
+  sentence's start time, so highlighting follows the audio clock.
+- A single `<audio>` element plays everything. While one segment plays, the next is
+  synthesized and cached, so moving on needs no network. If it is not ready yet,
+  a short silent clip loops to keep iOS's audio session alive.
+- Pausing switches to that silent loop for up to 20 minutes instead of stopping
+  ("soft pause"). iOS Home Screen apps cannot restart audio from the background,
+  so this is what lets the lock screen resume playback.
+
+| File | Role |
+| --- | --- |
+| `js/main.js` | App wiring: library, reader, settings, voice picker, backup |
+| `js/player.js` | Segmenting, synthesis, prefetching, playback, media controls |
+| `js/azure.js` | Azure Speech: voice list, SSML, synthesis with bookmarks |
+| `js/parsers.js` | EPUB / TXT parsing into chapters and sentences |
+| `js/text.js` | Sentence splitting and language detection |
+| `js/reader.js` | Rendering the text and highlighting |
+| `js/db.js` | IndexedDB storage |
+| `js/covers.js` | Cover thumbnails and media artwork |
+| `js/sync.js` | GitHub gist sync |
+| `js/settings.js` | Settings in localStorage |
+
+To run it locally, serve the folder with any static server
+(e.g. `python3 -m http.server`). After changing CSS or JS, run
+`tools/bump-version.sh` so browsers load the new files.
+
+## Third-party libraries
+
+- [JSZip](https://github.com/Stuk/jszip) 3.10.2, MIT (`vendor/jszip.LICENSE.md`)
+- [Microsoft Cognitive Services Speech SDK](https://github.com/microsoft/cognitive-services-speech-sdk-js) 1.53.0, MIT (`vendor/speech-sdk.LICENSE.txt`)
