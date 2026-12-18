@@ -3,8 +3,8 @@
 // (light background + the first character of the title).
 // Stored as raw bytes in IndexedDB (see db.js for why not Blobs).
 
-import * as db from './db.js?v=27';
-import { extractEpubCover } from './parsers.js?v=27';
+import * as db from './db.js?v=28';
+import { extractEpubCover } from './parsers.js?v=28';
 
 const THUMB_W = 96, THUMB_H = 136;  // 2x of the 48×68 shelf thumbnail
 const ART = 512;                     // media session artwork

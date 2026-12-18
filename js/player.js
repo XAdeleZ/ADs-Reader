@@ -12,9 +12,9 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=27';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=27';
-import { estimateSeconds, hash } from './text.js?v=27';
+import * as db from './db.js?v=28';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=28';
+import { estimateSeconds, hash } from './text.js?v=28';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -210,13 +210,6 @@ export class Player extends EventTarget {
   _posInCurrent() {
     const c = this.current;
     return !!(c && this.pos && this.pos.ch === c.plan.ch && this.pos.s >= c.plan.start && this.pos.s < c.plan.end);
-  }
-
-  /** Start or continue; never pauses (for the system "play" control). */
-  play() {
-    if (this.state === 'playing' || this.state === 'loading') return;
-    if (this.state === 'paused' && this.current) return this.resume();
-    if (this.pos) return this.playFrom(this.pos.ch, this.pos.s);
   }
 
   resume() {
@@ -642,8 +635,11 @@ export class Player extends EventTarget {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported */ } };
-    set('play', () => this.play());
-    set('pause', () => this.pause());
+    // While paused we keep a silent loop playing (see _softPause), so iOS keeps
+    // showing a Pause button. Make both buttons flip our real state, whatever
+    // icon the system happens to show.
+    set('play', () => this.toggle());
+    set('pause', () => this.toggle());
     set('stop', () => this.pause());
     // Chapter switching needs the reader view, so main.js handles it.
     const chapter = (n) => this.dispatchEvent(new CustomEvent('skipchapter', { detail: n }));
