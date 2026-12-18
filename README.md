@@ -84,3 +84,7 @@ To run it locally, serve the folder with any static server
 
 - [JSZip](https://github.com/Stuk/jszip) 3.10.2, MIT (`vendor/jszip.LICENSE.md`)
 - [Microsoft Cognitive Services Speech SDK](https://github.com/microsoft/cognitive-services-speech-sdk-js) 1.53.0, MIT (`vendor/speech-sdk.LICENSE.txt`)
+
+## License
+
+[MIT](LICENSE) © 2026 Adele Zhu
