@@ -1,14 +1,14 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=45';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=45';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=45';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=45';
-import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=45';
-import { Player } from './player.js?v=45';
-import * as covers from './covers.js?v=45';
-import * as sync from './sync.js?v=45';
-import { ReaderView } from './reader.js?v=45';
+import * as db from './db.js?v=46';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=46';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=46';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=46';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=46';
+import { Player } from './player.js?v=46';
+import * as covers from './covers.js?v=46';
+import * as sync from './sync.js?v=46';
+import { ReaderView } from './reader.js?v=46';
 
 const $ = (id) => document.getElementById(id);
 const PREFERRED_DEFAULTS = {
@@ -789,10 +789,30 @@ $('voice-multi').onchange = renderVoiceList;
 $('voice-gender').onchange = renderVoiceList;
 $('voice-dialog').addEventListener('close', () => { previewToken++; previewAudio.pause(); });
 
+/**
+ * With a book open, preview with its current sentence (and the next ones, up
+ * to a few seconds of speech), so you hear the voice read your book. Null when
+ * no book is open or the voice does not speak the book's language.
+ */
+function bookPreview(v) {
+  if (!state.book || !state.content) return null;
+  const { primary, locale } = normalizeLang(state.book.lang);
+  const group = langGroup(primary);
+  if (langGroup(v.locale) !== group && !v.multilingual) return null;
+  const pos = player.pos || state.pos;
+  const sents = state.content.chapters[pos.ch]?.blocks.flatMap((b) => b.s) || [];
+  const min = ['zh', 'ja', 'ko'].includes(group) ? 25 : 60; // characters
+  let text = '';
+  for (let i = pos.s; i < sents.length && text.length < min; i++) text += sents[i];
+  text = text.replace(/\s+/g, ' ').trim();
+  return text ? { text, locale } : null;
+}
+
 async function preview(v, btn) {
   const lang = $('voice-lang').value || v.locale.split('-')[0];
   const prim = SAMPLE_TEXT[lang] ? lang : (SAMPLE_TEXT[v.locale.split('-')[0]] ? v.locale.split('-')[0] : 'en');
   const locale = v.multilingual && lang ? (state.voices.find((x) => x.locale.startsWith(lang + '-'))?.locale || v.locale) : v.locale;
+  const fromBook = bookPreview(v);
   const token = ++previewToken;
   btn.disabled = true;
   btn.textContent = '…';
@@ -804,7 +824,7 @@ async function preview(v, btn) {
   previewAudio.play().catch(() => {});
   try {
     const s = getSettings();
-    const blob = await previewVoice({ key: getAzureKey(), region: s.region, voice: v.name, locale, rate: s.rate, pitch: s.pitch, text: SAMPLE_TEXT[prim] });
+    const blob = await previewVoice({ key: getAzureKey(), region: s.region, voice: v.name, locale: fromBook?.locale || locale, rate: s.rate, pitch: s.pitch, text: fromBook?.text || SAMPLE_TEXT[prim] });
     if (token !== previewToken) return; // a newer preview was requested meanwhile
     previewUrl = URL.createObjectURL(blob);
     previewAudio.src = previewUrl;
