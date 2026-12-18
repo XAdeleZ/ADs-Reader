@@ -60,9 +60,9 @@ Home Screen to use it like an app.
 
 The app is a set of static files, so any static host works. With GitHub Pages:
 fork this repository, then in the fork go to Settings → Pages and deploy from the
-`main` branch, folder `/ (root)`. Each copy has its own data: books and progress
-do not move between copies, but a backup export / import or the gist sync carries
-them over.
+`main` branch, folder `/ (root)`. Each copy keeps its own data. Reading progress
+and settings can be carried over with a backup or the gist sync; books need to be
+imported again.
 
 ## Privacy
 
