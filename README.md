@@ -1,4 +1,4 @@
-<p align="center"><img src="icons/icon-192.png" width="96" height="96" alt=""></p>
+<p align="center"><img src="icons/icon-rounded.png" width="96" height="96" alt=""></p>
 
 <h1 align="center">AD's Reader</h1>
 
