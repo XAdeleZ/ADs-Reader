@@ -1,15 +1,15 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=48';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=48';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=48';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=48';
-import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=48';
-import { Player } from './player.js?v=48';
-import * as covers from './covers.js?v=48';
-import * as sync from './sync.js?v=48';
-import { ReaderView } from './reader.js?v=48';
-import { dlog, getLog, clearLog } from './debuglog.js?v=48';
+import * as db from './db.js?v=49';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=49';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=49';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=49';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=49';
+import { Player } from './player.js?v=49';
+import * as covers from './covers.js?v=49';
+import * as sync from './sync.js?v=49';
+import { ReaderView } from './reader.js?v=49';
+import { dlog, getLog, clearLog } from './debuglog.js?v=49';
 
 const $ = (id) => document.getElementById(id);
 const PREFERRED_DEFAULTS = {
@@ -143,6 +143,9 @@ function ensureReadingLang(tag) {
   if (p && !list.includes(p)) updateSettings({ readingLangs: [...list, p] });
 }
 
+/** HD voices (e.g. "en-US-Ava:DragonHDLatestNeural") ignore the pitch setting. */
+const isHDVoice = (name) => /HD/.test(name || '');
+
 function voiceLabel(name) {
   if (!name) return '(none)';
   const v = state.voices?.find((x) => x.name === name);
@@ -157,7 +160,8 @@ function getParams(book) {
     voice: voiceFor(book),
     locale: normalizeLang(book?.lang).locale,
     rate: s.rate,
-    pitch: s.pitch,
+    // Left out for HD voices, so the stored value never makes a new request.
+    pitch: isHDVoice(voiceFor(book)) ? 0 : s.pitch,
     prefetch: s.prefetch,
     segmentSeconds: s.segmentSeconds,
     cacheMB: s.cacheMB,
@@ -169,7 +173,7 @@ function getParams(book) {
 const player = new Player($('audio'), getParams);
 const reader = new ReaderView($('reader-scroll'), $('reader-text'), (s) => {
   player.unlock();
-  player.playFrom(state.ch, s);
+  player.jumpTo(state.ch, s);
 });
 reader.onFollowChange = (offscreen) => {
   $('follow').hidden = !(offscreen && player.isPlaying);
@@ -582,6 +586,20 @@ function renderLangVoices() {
   }
   if (!readingLangs.length) box.innerHTML = '<p class="small muted">No languages yet. Add the languages you read.</p>';
   renderAddLang();
+  updatePitchControl();
+}
+
+/**
+ * Grey out Pitch when it would have no effect: the open book's voice is an HD
+ * voice, or, from the library, every reading language uses one.
+ */
+function updatePitchControl() {
+  const s = getSettings();
+  const off = state.book
+    ? isHDVoice(voiceFor(state.book))
+    : s.readingLangs.length > 0 && s.readingLangs.every((p) => isHDVoice(s.langVoices[p] || defaultVoiceFor(p)));
+  $('set-pitch').disabled = off;
+  $('set-pitch').closest('.field').classList.toggle('disabled', off);
 }
 
 /** The "Add a language" menu: every language Azure has voices for, minus the list. */
@@ -605,18 +623,22 @@ $('add-lang').onchange = () => {
   renderLangVoices();
 };
 
+/** "+30%", "0%", "-20%". */
+const signedPct = (n) => `${Number(n) > 0 ? '+' : ''}${Number(n)}%`;
+
 function showRateLabels() {
   const s = getSettings();
-  $('rate-val').textContent = `${s.rate >= 0 ? '+' : ''}${s.rate}%`;
-  $('pitch-val').textContent = `${s.pitch >= 0 ? '+' : ''}${s.pitch}%`;
+  $('rate-val').textContent = signedPct(s.rate);
+  $('pitch-val').textContent = signedPct(s.pitch);
 }
 
 // Rate/pitch: apply on release (change), not on every drag step (each restart costs a request).
-$('set-rate').oninput = () => { $('rate-val').textContent = `${$('set-rate').value}%`; };
-$('set-pitch').oninput = () => { $('pitch-val').textContent = `${$('set-pitch').value}%`; };
-$('set-rate').onchange = () => { updateSettings({ rate: Number($('set-rate').value) }); showRateLabels(); player.paramsChanged(); };
+$('set-rate').oninput = () => { $('rate-val').textContent = signedPct($('set-rate').value); };
+$('set-pitch').oninput = () => { $('pitch-val').textContent = signedPct($('set-pitch').value); };
+// Rate: the audio in hand is sped up locally right away; new audio follows (see Player.pacingChanged).
+$('set-rate').onchange = () => { updateSettings({ rate: Number($('set-rate').value) }); showRateLabels(); player.pacingChanged(); };
 $('set-pitch').onchange = () => { updateSettings({ pitch: Number($('set-pitch').value) }); showRateLabels(); player.paramsChanged(); };
-$('set-segment').onchange = () => { updateSettings({ segmentSeconds: Number($('set-segment').value) }); player.paramsChanged(); };
+$('set-segment').onchange = () => { updateSettings({ segmentSeconds: Number($('set-segment').value) }); player.pacingChanged(); };
 $('set-prefetch').onchange = () => updateSettings({ prefetch: Number($('set-prefetch').value) });
 $('set-autoscroll').onchange = () => updateSettings({ autoScroll: $('set-autoscroll').checked });
 $('set-wakelock').onchange = () => { updateSettings({ wakeLock: $('set-wakelock').checked }); updateWakeLock(); };
@@ -756,11 +778,24 @@ function voiceRow(v, isFav, section) {
     useBtn.disabled = true;
   }
   playBtn.onclick = () => preview(v, playBtn);
+  // Apply and stay in the list, so several voices can be tried in a row.
   useBtn.onclick = () => {
-    pickerOpts?.onPick(v.name);
-    $('voice-dialog').close();
+    if (!pickerOpts) return;
+    pickerOpts.onPick(v.name);
+    pickerOpts.selected = v.name;
+    rerenderKeeping(li);
   };
   return li;
+}
+
+/** Re-render the voice list so that `row` stays exactly where it was on screen. */
+function rerenderKeeping(row) {
+  const scroller = scrollParent(row);
+  const before = row.getBoundingClientRect().top;
+  const { voice, section } = row.dataset;
+  renderVoiceList();
+  const same = [...$('voice-list').children].find((li) => li.dataset.voice === voice && li.dataset.section === section);
+  if (same && scroller) scroller.scrollTop += same.getBoundingClientRect().top - before;
 }
 
 function scrollParent(el) {
@@ -775,14 +810,8 @@ function toggleFavorite(name, row) {
   const favs = getSettings().favoriteVoices.filter((n) => n !== name);
   if (favs.length === getSettings().favoriteVoices.length) favs.push(name);
   updateSettings({ favoriteVoices: favs });
-  // Re-render, then scroll so the tapped row stays exactly where it was on
-  // screen (the Favorites group above it may have grown or shrunk).
-  const scroller = scrollParent(row);
-  const before = row.getBoundingClientRect().top;
-  const { section } = row.dataset;
-  renderVoiceList();
-  const same = [...$('voice-list').children].find((li) => li.dataset.voice === name && li.dataset.section === section);
-  if (same && scroller) scroller.scrollTop += same.getBoundingClientRect().top - before;
+  // The Favorites group above the row may have grown or shrunk.
+  rerenderKeeping(row);
 }
 $('voice-lang').onchange = renderVoiceList;
 $('voice-search').oninput = renderVoiceList;

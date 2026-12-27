@@ -11,16 +11,23 @@
 //   element so iOS keeps the page's audio session (and our JS) alive.
 // - Pausing also switches to that silent loop for a while ("soft pause"), so
 //   the lock screen / Control Center can resume playback from the background.
+// - A rate change speeds the audio in hand up or down locally (playbackRate)
+//   until audio made at the new rate takes over at the next segment.
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=48';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=48';
-import { estimateSeconds, hash } from './text.js?v=48';
-import { dlog } from './debuglog.js?v=48';
+import * as db from './db.js?v=49';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=49';
+import { estimateSeconds, hash } from './text.js?v=49';
+import { dlog } from './debuglog.js?v=49';
 
 const MAX_SEGMENT_CHARS = 3000;
+// A fresh start requests only this much speech first, so it plays sooner;
+// the rest of the segment follows in the background.
+const OPENING_SECONDS = 15;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Speed factor of a rate setting: +30 -> 1.3. */
+const speed = (rate) => 1 + (Number(rate) || 0) / 100;
 
 // Tiny silent WAV used to unlock the <audio> element inside a user gesture and
 // to bridge gaps while waiting for the network.
@@ -149,8 +156,15 @@ export class Player extends EventTarget {
         if (entry) plan = { ch, start: seg.start, end: seg.end };
       }
       if (!entry) {
-        plan = { ch, start: s, end: seg.end };
-        entry = await this._getEntry(plan, params, token, true);
+        // The rest of the segment, if stored; otherwise just a short opening
+        // first (it arrives sooner), the rest is preloaded while it plays.
+        const restKey = this._key(ch, s, seg.end, params);
+        entry = this._readyPrefetch(restKey) || await db.getAudio(restKey).catch(() => null);
+        if (entry) plan = { ch, start: s, end: seg.end };
+        else {
+          plan = { ch, start: s, end: this._openingEnd(ch, s, seg.end, params) };
+          entry = await this._getEntry(plan, params, token, true);
+        }
       }
       if (token !== this.token) return;
       this._playEntry(entry, plan, s, token);
@@ -251,11 +265,46 @@ export class Player extends EventTarget {
     return this.playFrom(ch, s);
   }
 
-  /** Voice / rate / pitch changed: drop prefetched audio and restart if playing. */
+  /** Tap on a sentence: inside the audio in hand just move there, else start fresh. */
+  jumpTo(ch, s) {
+    const cur = this.current;
+    if (cur && this.state !== 'loading' && cur.plan.ch === ch && s >= cur.plan.start && s < cur.plan.end
+      && this._timeOf(cur.entry, s) != null) {
+      dlog('jumpTo: within held audio', { ch, s });
+      this._endSoftPause();
+      this._playEntry(cur.entry, cur.plan, s, ++this.token);
+      return;
+    }
+    return this.playFrom(ch, s);
+  }
+
+  /**
+   * Voice or pitch changed: the audio in hand no longer fits. Restart if
+   * playing; if paused, drop it so that resuming makes new audio.
+   */
   paramsChanged() {
     this._clearPrefetch();
     this.bounds = [];
-    if (this.isPlaying && this.pos) this.playFrom(this.pos.ch, this.pos.s);
+    if (this.isPlaying && this.pos) return this.playFrom(this.pos.ch, this.pos.s);
+    if (this.state === 'paused') this._setCurrent(null);
+  }
+
+  /**
+   * Rate or segment length changed: the audio in hand is still right, only
+   * faster or slower. Play it at the new speed locally right away, and preload
+   * what follows at the new rate; it takes over at the next segment.
+   */
+  pacingChanged() {
+    this._clearPrefetch();
+    this.bounds = [];
+    const cur = this.current;
+    if (!cur || this.state === 'loading') {
+      if (this.isPlaying && this.pos) this.playFrom(this.pos.ch, this.pos.s);
+      return;
+    }
+    if (!this.bridging) this._applySpeed(cur.entry);
+    dlog('pacingChanged', { speed: this._localSpeed(cur.entry).toFixed(2), ...this._snap() });
+    this._prefetchAfter(cur.plan);
   }
 
   // ------------------------------------------------------------ segments
@@ -297,6 +346,19 @@ export class Player extends EventTarget {
       if (list[mid].start <= s) lo = mid; else hi = mid - 1;
     }
     return list[lo] || { start: 0, end: (this.sentences[ch] || []).length };
+  }
+
+  /** End of a short opening from sentence s (about OPENING_SECONDS of speech). */
+  _openingEnd(ch, s, end, params) {
+    const sents = this.sentences[ch];
+    const lang = (params.locale || 'en').split('-')[0];
+    const target = OPENING_SECONDS * speed(params.rate); // estimates are at normal speed
+    let i = s, secs = 0;
+    while (i < end && secs < target) secs += estimateSeconds(sents[i++], lang);
+    // Not worth a second request for a short rest.
+    let rest = 0;
+    for (let j = i; j < end; j++) rest += estimateSeconds(sents[j], lang);
+    return rest < target ? end : i;
   }
 
   _nextPlan(plan, params) {
@@ -354,7 +416,7 @@ export class Player extends EventTarget {
         const marks = res.marks.length ? res.marks : this._fakeMarks(sentences, plan.start, res.duration);
         const entry = {
           key, bookId: this.book.id, ch: plan.ch, start: plan.start, end: plan.end,
-          blob: res.blob, marks, size: res.blob.size,
+          rate: params.rate, blob: res.blob, marks, size: res.blob.size,
         };
         // Cache; failures (quota exceeded on disk) must not break playback.
         db.putAudio(entry)
@@ -386,7 +448,10 @@ export class Player extends EventTarget {
 
   _prefetchAfter(plan) {
     const params = this._params();
-    const depth = Math.max(0, Math.min(3, params.prefetch | 0));
+    // After a short opening the rest of its segment is needed in seconds,
+    // so fetch it even with preloading off.
+    const partial = plan.end < this._segmentAt(plan.ch, plan.start, params).end;
+    const depth = Math.max(partial ? 1 : 0, Math.min(3, params.prefetch | 0));
     const wanted = [];
     let p = plan;
     for (let k = 0; k < depth; k++) {
@@ -458,6 +523,7 @@ export class Player extends EventTarget {
     a.loop = true;
     dlog('softPause', this._snap());
     if (!this._isSilent()) a.src = this.silentUrl;
+    this._applySpeed(null);
     if (a.paused) a.play().catch((e) => dlog('softPause: play() rejected', { name: e?.name }));
     this._softTimer = setTimeout(() => {
       dlog('softPause: timeout, real pause');
@@ -477,6 +543,24 @@ export class Player extends EventTarget {
     return !!(c && this.pos && this.pos.ch === c.plan.ch && this.pos.s >= c.plan.start && this.pos.s < c.plan.end);
   }
 
+  /** Rate an entry was made at (older cache entries: read from the key). */
+  _entryRate(entry) {
+    return entry.rate ?? (Number(entry.key.split('|')[5]) || 0);
+  }
+
+  /** Local playback speed that turns an entry's rate into the current one. */
+  _localSpeed(entry) {
+    return speed(this._params().rate) / speed(this._entryRate(entry));
+  }
+
+  /** Set the element's speed for `entry` (1 for the silent clip). */
+  _applySpeed(entry) {
+    const r = entry ? this._localSpeed(entry) : 1;
+    const a = this.audio;
+    a.defaultPlaybackRate = r; // a new source resets playbackRate to this
+    a.playbackRate = r;
+  }
+
   _setCurrent(cur) {
     if (this.current?.url) URL.revokeObjectURL(this.current.url);
     this.current = cur;
@@ -490,6 +574,7 @@ export class Player extends EventTarget {
     this.waitingNext = null;
     a.loop = false;
     a.src = url;
+    this._applySpeed(entry);
     const startAt = startSentence > plan.start ? this._timeOf(entry, startSentence) || 0 : 0;
     const begin = () => {
       if (token !== this.token) return;
@@ -537,6 +622,7 @@ export class Player extends EventTarget {
     a.loop = true;
     dlog('bridge start', this._snap());
     if (!this._isSilent()) a.src = this.silentUrl;
+    this._applySpeed(null);
     if (a.paused) a.play().catch((e) => dlog('bridge: play() rejected', { name: e?.name }));
   }
 
@@ -635,6 +721,9 @@ export class Player extends EventTarget {
   _bindAudio() {
     const a = this.audio;
     a.preload = 'auto';
+    // Local speed changes keep the voice's pitch.
+    a.preservesPitch = true;
+    a.webkitPreservesPitch = true;
     // Everything the element reports, for the debug log (not timeupdate: too many).
     for (const type of ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'emptied',
       'abort', 'error', 'seeking', 'seeked', 'loadedmetadata', 'canplay']) {
@@ -722,7 +811,7 @@ export class Player extends EventTarget {
     if (!ms?.setPositionState) return;
     const d = this.audio.duration;
     if (!isFinite(d) || d <= 0) return;
-    try { ms.setPositionState({ duration: d, position: Math.min(this.audio.currentTime, d), playbackRate: 1 }); } catch { /* ignore */ }
+    try { ms.setPositionState({ duration: d, position: Math.min(this.audio.currentTime, d), playbackRate: this.audio.playbackRate || 1 }); } catch { /* ignore */ }
   }
 
   // ------------------------------------------------------------ events

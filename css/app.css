@@ -234,6 +234,8 @@ dialog:focus, dialog:focus-visible, .pop-scroll:focus, .pop-scroll:focus-visible
 .check { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
 .check input { width: 20px; height: 20px; }
 input[type=range] { width: 100%; }
+input[type=range]:disabled { opacity: 0.4; }
+.field.disabled { color: var(--muted); }
 
 .lang-voice { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .lang-voice .lang { width: 6.5em; flex: none; font-weight: 600; overflow-wrap: anywhere; line-height: 1.25; }
