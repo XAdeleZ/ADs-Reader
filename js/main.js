@@ -1,15 +1,15 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=47';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=47';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=47';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=47';
-import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=47';
-import { Player } from './player.js?v=47';
-import * as covers from './covers.js?v=47';
-import * as sync from './sync.js?v=47';
-import { ReaderView } from './reader.js?v=47';
-import { dlog, getLog, clearLog } from './debuglog.js?v=47';
+import * as db from './db.js?v=48';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=48';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=48';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=48';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=48';
+import { Player } from './player.js?v=48';
+import * as covers from './covers.js?v=48';
+import * as sync from './sync.js?v=48';
+import { ReaderView } from './reader.js?v=48';
+import { dlog, getLog, clearLog } from './debuglog.js?v=48';
 
 const $ = (id) => document.getElementById(id);
 const PREFERRED_DEFAULTS = {
@@ -1170,7 +1170,17 @@ document.addEventListener('visibilitychange', () => dlog(document.hidden ? 'page
 for (const type of ['pagehide', 'pageshow', 'freeze', 'resume']) {
   (type === 'freeze' || type === 'resume' ? document : window).addEventListener(type, () => dlog(`page: ${type}`));
 }
-setInterval(() => { if (document.hidden) dlog('hb', player._snap()); }, 1000);
+// A tick every second; only gaps (the page was frozen) and one line every 30 s
+// are logged, so hours of listening fit in the log.
+let lastTick = Date.now(), ticks = 0;
+setInterval(() => {
+  const now = Date.now();
+  const gap = now - lastTick;
+  lastTick = now;
+  if (!document.hidden) return;
+  if (gap > 3000) dlog('gap', { seconds: (gap / 1000).toFixed(1), ...player._snap() });
+  else if (++ticks % 30 === 0) dlog('hb', player._snap());
+}, 1000);
 player.addEventListener('status', (e) => dlog('status', e.detail.message));
 
 $('copy-log').onclick = async () => {

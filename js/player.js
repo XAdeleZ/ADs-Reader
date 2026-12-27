@@ -14,10 +14,10 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=47';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=47';
-import { estimateSeconds, hash } from './text.js?v=47';
-import { dlog } from './debuglog.js?v=47';
+import * as db from './db.js?v=48';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=48';
+import { estimateSeconds, hash } from './text.js?v=48';
+import { dlog } from './debuglog.js?v=48';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -636,7 +636,7 @@ export class Player extends EventTarget {
     const a = this.audio;
     a.preload = 'auto';
     // Everything the element reports, for the debug log (not timeupdate: too many).
-    for (const type of ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'suspend', 'emptied',
+    for (const type of ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'emptied',
       'abort', 'error', 'seeking', 'seeked', 'loadedmetadata', 'canplay']) {
       a.addEventListener(type, () => dlog(`audio:${type}`, this._snap()));
     }

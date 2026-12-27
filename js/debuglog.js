@@ -3,7 +3,7 @@
 // frozen or reloaded. Never uploaded; copied out by hand from Settings.
 
 const KEY = 'ads.debugLog';
-const MAX = 1500;
+const MAX = 3000; // several hours of listening
 
 let lines = [];
 try { lines = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { lines = []; }
