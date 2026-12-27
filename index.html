@@ -24,11 +24,11 @@
       document.documentElement.dataset.theme = t;
     })();
   </script>
-  <link rel="stylesheet" href="css/app.css?v=46">
+  <link rel="stylesheet" href="css/app.css?v=47">
   <!-- Vendored libraries (no build step). -->
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/speech-sdk.min.js" defer></script>
-  <script type="module" src="js/main.js?v=46"></script>
+  <script type="module" src="js/main.js?v=47"></script>
 </head>
 <body>
   <!-- ============================== Library ============================== -->
@@ -212,6 +212,16 @@
           <input id="import-backup" type="file" accept=".json,application/json" hidden>
         </div>
         <p id="storage-status" class="small muted"></p>
+      </section>
+
+      <section>
+        <h3>Debug</h3>
+        <p class="small muted">A log of playback events on this device, for troubleshooting. It is never uploaded.</p>
+        <div class="row">
+          <button class="btn" id="copy-log" type="button">Copy debug log</button>
+          <button class="btn" id="clear-log" type="button">Clear</button>
+          <span id="log-status" class="small muted"></span>
+        </div>
       </section>
     </div>
   </dialog>

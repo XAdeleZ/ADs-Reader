@@ -14,9 +14,10 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=46';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=46';
-import { estimateSeconds, hash } from './text.js?v=46';
+import * as db from './db.js?v=47';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=47';
+import { estimateSeconds, hash } from './text.js?v=47';
+import { dlog } from './debuglog.js?v=47';
 
 const MAX_SEGMENT_CHARS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,6 +122,7 @@ export class Player extends EventTarget {
 
   async playFrom(ch, s) {
     if (!this.book) return;
+    dlog('playFrom', { ch, s, ...this._snap() });
     this._endSoftPause();
     const token = ++this.token;
     this.waitingNext = null;
@@ -160,6 +162,7 @@ export class Player extends EventTarget {
   }
 
   toggle() {
+    dlog('toggle', this._snap());
     if (this.state === 'playing') return this.pause();
     if (this.state === 'paused' && this.current) return this.resume();
     if (this.state === 'loading') return this.pause();
@@ -167,6 +170,7 @@ export class Player extends EventTarget {
   }
 
   pause() {
+    dlog('pause()', this._snap());
     if (this.state === 'loading') {
       // Cancel the pending start; keep position. The element holds the silent
       // bridge clip now, so drop the old entry: resuming restarts from this.pos.
@@ -183,9 +187,10 @@ export class Player extends EventTarget {
   resume() {
     const a = this.audio;
     const pos = this.pos;
-    if (!this._posInCurrent()) return pos && this.playFrom(pos.ch, pos.s);
+    if (!this._posInCurrent()) { dlog('resume: pos moved, playFrom'); return pos && this.playFrom(pos.ch, pos.s); }
     if (this.softPaused) {
       // Switch from the silent loop back to the speech, at the current sentence.
+      dlog('resume: from soft pause', { s: pos.s });
       this._endSoftPause();
       this._playEntry(this.current.entry, this.current.plan, pos.s, this.token);
       return;
@@ -194,20 +199,24 @@ export class Player extends EventTarget {
     // resource. Then play() does nothing useful: rebuild from the position.
     const lost = !this.current || a.error || a.src !== this.current.url
       || (a.readyState === 0 && a.networkState === 3 /* NETWORK_NO_SOURCE */);
-    if (lost) return pos && this.playFrom(pos.ch, pos.s);
+    if (lost) { dlog('resume: source lost, playFrom', this._snap()); return pos && this.playFrom(pos.ch, pos.s); }
+    dlog('resume: play()', this._snap());
     const token = this.token;
     const t0 = a.currentTime;
     a.play().then(() => {
+      dlog('resume: play() ok');
       if (token !== this.token) return;
       this._setState('playing');
       // Watchdog: "playing" but the clock is not moving means a dead element.
       setTimeout(() => {
         if (token === this.token && this.state === 'playing' && !a.paused && !a.ended
           && Math.abs(a.currentTime - t0) < 0.05 && this.pos) {
+          dlog('resume: watchdog, clock stuck', this._snap());
           this.playFrom(this.pos.ch, this.pos.s);
         }
       }, 2500);
     }).catch((e) => {
+      dlog('resume: play() rejected', { name: e?.name, msg: e?.message });
       if (token !== this.token || e?.name === 'AbortError') return;
       if (e?.name === 'NotAllowedError') return this._playRejected(e);
       // Anything else (e.g. NotSupportedError): the resource is gone, rebuild.
@@ -447,9 +456,11 @@ export class Player extends EventTarget {
     this.softPaused = true;
     this.bridging = true;
     a.loop = true;
+    dlog('softPause', this._snap());
     if (!this._isSilent()) a.src = this.silentUrl;
-    if (a.paused) a.play().catch(() => {});
+    if (a.paused) a.play().catch((e) => dlog('softPause: play() rejected', { name: e?.name }));
     this._softTimer = setTimeout(() => {
+      dlog('softPause: timeout, real pause');
       if (this.softPaused) { try { a.pause(); } catch { /* ignore */ } }
     }, SOFT_PAUSE_MS);
   }
@@ -496,10 +507,11 @@ export class Player extends EventTarget {
     }
     this.pos = { ch: plan.ch, s: startSentence };
     this._updateMediaMetadata(plan.ch);
+    dlog('playEntry', { ch: plan.ch, seg: `${plan.start}-${plan.end}`, s: startSentence, startAt: startAt.toFixed(2), hidden: document.hidden });
     const p = a.play();
     if (p) {
-      p.then(() => { if (token === this.token) this._setState('playing'); })
-        .catch((e) => { if (token === this.token) this._playRejected(e); });
+      p.then(() => { dlog('playEntry: play() ok'); if (token === this.token) this._setState('playing'); })
+        .catch((e) => { dlog('playEntry: play() rejected', { name: e?.name, msg: e?.message }); if (token === this.token) this._playRejected(e); });
     }
     this._setState('playing');
     this._prefetchAfter(plan);
@@ -509,6 +521,7 @@ export class Player extends EventTarget {
     if (e?.name === 'AbortError') return; // src changed while starting; harmless
     // NotAllowedError: iOS wants a tap. Keep everything, ask the user to tap play.
     this.error = new TtsError('unknown', 'Playback was blocked by the browser. Tap Play to continue.');
+    dlog('play blocked', { name: e?.name });
     this._setState('paused');
     this._emit('status', { message: this.error.message });
   }
@@ -522,8 +535,9 @@ export class Player extends EventTarget {
     const a = this.audio;
     this.bridging = true;
     a.loop = true;
+    dlog('bridge start', this._snap());
     if (!this._isSilent()) a.src = this.silentUrl;
-    if (a.paused) a.play().catch(() => {});
+    if (a.paused) a.play().catch((e) => dlog('bridge: play() rejected', { name: e?.name }));
   }
 
   _onEnded() {
@@ -538,6 +552,7 @@ export class Player extends EventTarget {
     }
     const key = this._key(next.ch, next.start, next.end, params);
     const ready = this._readyPrefetch(key);
+    dlog('ended', { next: `${next.ch}:${next.start}-${next.end}`, ready: !!ready });
     if (ready) {
       // Synchronous switch inside the 'ended' handler: no network, no await.
       this._playEntry(ready, next, next.start, token);
@@ -587,6 +602,7 @@ export class Player extends EventTarget {
     this.bridging = false;
     try { this.audio.pause(); } catch { /* ignore */ }
     this.error = e instanceof TtsError ? e : new TtsError('unknown', e?.message || String(e));
+    dlog('fail', { msg: this.error.message });
     console.error('Playback error', e);
     this._setState('error');
   }
@@ -606,9 +622,24 @@ export class Player extends EventTarget {
     return ans;
   }
 
+  /** Compact state for the debug log. */
+  _snap() {
+    const a = this.audio;
+    const src = !a.src ? 'none' : (this._isSilent() ? 'silent' : 'speech');
+    return {
+      st: this.state, soft: this.softPaused ? 1 : 0, bridge: this.bridging ? 1 : 0, src,
+      t: a.currentTime.toFixed(2), paused: a.paused ? 1 : 0, rs: a.readyState, ns: a.networkState,
+    };
+  }
+
   _bindAudio() {
     const a = this.audio;
     a.preload = 'auto';
+    // Everything the element reports, for the debug log (not timeupdate: too many).
+    for (const type of ['play', 'playing', 'pause', 'ended', 'waiting', 'stalled', 'suspend', 'emptied',
+      'abort', 'error', 'seeking', 'seeked', 'loadedmetadata', 'canplay']) {
+      a.addEventListener(type, () => dlog(`audio:${type}`, this._snap()));
+    }
     a.addEventListener('timeupdate', () => {
       if (this.bridging || !this.current || this.state === 'loading') return;
       if (this._recoverKey && a.currentTime > 2) this._recoverKey = null;
@@ -639,7 +670,10 @@ export class Player extends EventTarget {
   _bindMediaSession() {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
-    const set = (action, fn) => { try { ms.setActionHandler(action, fn); } catch { /* unsupported */ } };
+    const set = (action, fn) => {
+      const logged = (details) => { dlog(`media action: ${action}`, this._snap()); fn(details); };
+      try { ms.setActionHandler(action, logged); } catch { /* unsupported */ }
+    };
     // While paused we keep a silent loop playing (see _softPause), so iOS keeps
     // showing a Pause button. Make both buttons flip our real state, whatever
     // icon the system happens to show.
@@ -694,6 +728,7 @@ export class Player extends EventTarget {
   // ------------------------------------------------------------ events
 
   _setState(state) {
+    if (state !== this.state) dlog('state', `${this.state} -> ${state}`);
     if (state === 'playing' || state === 'loading') this.error = null;
     this.state = state;
     if ('mediaSession' in navigator) {

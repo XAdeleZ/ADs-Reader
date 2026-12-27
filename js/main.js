@@ -1,14 +1,15 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=46';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=46';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=46';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=46';
-import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=46';
-import { Player } from './player.js?v=46';
-import * as covers from './covers.js?v=46';
-import * as sync from './sync.js?v=46';
-import { ReaderView } from './reader.js?v=46';
+import * as db from './db.js?v=47';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=47';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=47';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=47';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=47';
+import { Player } from './player.js?v=47';
+import * as covers from './covers.js?v=47';
+import * as sync from './sync.js?v=47';
+import { ReaderView } from './reader.js?v=47';
+import { dlog, getLog, clearLog } from './debuglog.js?v=47';
 
 const $ = (id) => document.getElementById(id);
 const PREFERRED_DEFAULTS = {
@@ -1155,6 +1156,43 @@ async function checkForUpdate() {
   } catch { /* offline: keep running this version */ }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+
+// ---------------------------------------------------------------- debug log
+
+// Page lifecycle and a heartbeat while hidden: gaps in the heartbeat show when
+// iOS froze the page. See debuglog.js.
+dlog('start', {
+  v: RUNNING_VERSION,
+  standalone: navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 1 : 0,
+  ua: navigator.userAgent.replace(/^Mozilla\/5\.0 /, ''),
+});
+document.addEventListener('visibilitychange', () => dlog(document.hidden ? 'page: hidden' : 'page: visible', player._snap()));
+for (const type of ['pagehide', 'pageshow', 'freeze', 'resume']) {
+  (type === 'freeze' || type === 'resume' ? document : window).addEventListener(type, () => dlog(`page: ${type}`));
+}
+setInterval(() => { if (document.hidden) dlog('hb', player._snap()); }, 1000);
+player.addEventListener('status', (e) => dlog('status', e.detail.message));
+
+$('copy-log').onclick = async () => {
+  const text = getLog();
+  const n = text ? text.split('\n').length : 0;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Older WebKit: copy through a temporary text field.
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  $('log-status').textContent = `Copied ${n} lines.`;
+};
+$('clear-log').onclick = () => {
+  clearLog();
+  $('log-status').textContent = 'Cleared.';
+};
 
 // ---------------------------------------------------------------- startup
 
