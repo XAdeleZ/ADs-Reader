@@ -7,8 +7,8 @@
 // - Pushes are debounced; failures are retried quietly and only reported when
 //   sync has been failing for days.
 
-import * as db from './db.js?v=49';
-import { getSettings, replaceSettings } from './settings.js?v=49';
+import * as db from './db.js?v=50';
+import { getSettings, replaceSettings } from './settings.js?v=50';
 
 const TOKEN_KEY = 'ads.githubToken';
 const GIST_KEY = 'ads.gistId';

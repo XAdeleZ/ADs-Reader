@@ -16,10 +16,10 @@
 // - Every async step is guarded by a "token": starting a new playback makes all
 //   older in-flight work harmless. Nothing waits forever (timeouts everywhere).
 
-import * as db from './db.js?v=49';
-import { synthesize, buildSsml, TtsError } from './azure.js?v=49';
-import { estimateSeconds, hash } from './text.js?v=49';
-import { dlog } from './debuglog.js?v=49';
+import * as db from './db.js?v=50';
+import { synthesize, buildSsml, TtsError } from './azure.js?v=50';
+import { estimateSeconds, hash } from './text.js?v=50';
+import { dlog } from './debuglog.js?v=50';
 
 const MAX_SEGMENT_CHARS = 3000;
 // A fresh start requests only this much speech first, so it plays sooner;

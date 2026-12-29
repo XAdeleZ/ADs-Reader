@@ -3,11 +3,13 @@
 // (light background + the first character of the title).
 // Stored as raw bytes in IndexedDB (see db.js for why not Blobs).
 
-import * as db from './db.js?v=49';
-import { extractEpubCover } from './parsers.js?v=49';
+import * as db from './db.js?v=50';
+import { extractEpubCover } from './parsers.js?v=50';
 
 const THUMB_W = 96, THUMB_H = 136;  // 2x of the 48×68 shelf thumbnail
 const ART = 512;                     // media session artwork
+// Bump to rebuild stored artwork from the book file (layout of the square changed).
+const ART_VERSION = 2;
 
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
@@ -62,6 +64,36 @@ function drawGenerated(ctx, w, h, title) {
   ctx.fillText(initial(title), w / 2, h / 2 + Math.round(h * 0.02));
 }
 
+/**
+ * Square artwork: the whole cover centered on a blurred, enlarged copy of
+ * itself, like Apple Music / Books. The blur is made by shrinking the cover to
+ * a few pixels and scaling it back up (canvas blur filters are not available
+ * on older iPadOS).
+ */
+function drawArtwork(ctx, img) {
+  let src = img, w = img.width, h = img.height;
+  while (Math.max(w, h) > 12) {
+    w = Math.max(1, Math.round(w / 3)); h = Math.max(1, Math.round(h / 3));
+    const [c, cx] = canvas(w, h);
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(src, 0, 0, w, h);
+    src = c;
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  drawCover(ctx, src, ART, ART);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.18)'; // set the cover off from its backdrop
+  ctx.fillRect(0, 0, ART, ART);
+  const s = Math.min(ART / img.width, ART / img.height) * 0.9;
+  const dw = img.width * s, dh = img.height * s;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = ART * 0.04;
+  ctx.shadowOffsetY = ART * 0.01;
+  ctx.drawImage(img, (ART - dw) / 2, (ART - dh) / 2, dw, dh);
+  ctx.restore();
+}
+
 async function build(book, sourceBlob) {
   let img = null;
   if (sourceBlob) img = await loadImage(sourceBlob).catch(() => null);
@@ -69,21 +101,12 @@ async function build(book, sourceBlob) {
   const [ac, actx] = canvas(ART, ART);
   if (img) {
     drawCover(tctx, img, THUMB_W, THUMB_H);
-    // Square artwork: the whole cover centered on its own average color
-    // (canvas blur filters are not available on older iPadOS).
-    const [pc, pctx] = canvas(1, 1);
-    pctx.drawImage(img, 0, 0, 1, 1);
-    const [r, g, b] = pctx.getImageData(0, 0, 1, 1).data;
-    actx.fillStyle = `rgb(${Math.round(r * 0.85)}, ${Math.round(g * 0.85)}, ${Math.round(b * 0.85)})`;
-    actx.fillRect(0, 0, ART, ART);
-    const s = Math.min(ART / img.width, ART / img.height) * 0.92;
-    const dw = img.width * s, dh = img.height * s;
-    actx.drawImage(img, (ART - dw) / 2, (ART - dh) / 2, dw, dh);
+    drawArtwork(actx, img);
   } else {
     drawGenerated(tctx, THUMB_W, THUMB_H, book.title);
     drawGenerated(actx, ART, ART, book.title);
   }
-  return { id: book.id, thumb: await toBytes(tc), art: await toBytes(ac), generated: !img };
+  return { id: book.id, thumb: await toBytes(tc), art: await toBytes(ac), generated: !img, artVersion: ART_VERSION };
 }
 
 /** Create and store covers for a book. `sourceBlob` is the extracted image or null. */
@@ -109,13 +132,19 @@ function bytesToDataUrl(buf) {
 export async function getCover(book) {
   if (urlCache.has(book.id)) return urlCache.get(book.id);
   let rec = await db.get('covers', book.id).catch(() => null);
-  if (!rec) {
+  // Missing, or a real cover drawn with an older artwork layout: rebuild.
+  if (!rec || (!rec.generated && rec.artVersion !== ART_VERSION)) {
     let source = null;
     if (book.format === 'epub') {
       const file = await db.get('files', book.id).catch(() => null);
       if (file?.blob) source = await extractEpubCover(file.blob).catch(() => null);
     }
-    rec = await saveCover(book, source);
+    // Keep the old cover if the book file can't give one back.
+    if (rec && !source) {
+      rec = { ...rec, artVersion: ART_VERSION };
+      await db.put('covers', rec).catch(() => {});
+    }
+    else rec = await saveCover(book, source);
   }
   const urls = {
     thumb: URL.createObjectURL(new Blob([rec.thumb], { type: 'image/jpeg' })),
