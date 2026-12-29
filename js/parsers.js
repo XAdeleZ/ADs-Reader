@@ -5,11 +5,11 @@
 //   }
 // Sentences keep trailing whitespace so they can be rendered back verbatim.
 
-import { splitSentences, detectLang, normalizeLang } from './text.js?v=50';
+import { splitSentences, detectLang, normalizeLang } from './text.js?v=51';
 
 // Stored with each book (book.parserVersion): bump when parsing changes in a
 // way that makes re-importing worthwhile.
-export const PARSER_VERSION = 1;
+export const PARSER_VERSION = 2; // 2: note reference markers dropped
 
 // ---------------------------------------------------------------- helpers
 
@@ -54,7 +54,43 @@ const BLOCK_TAGS = new Set([
 ]);
 const SKIP_TAGS = new Set(['script', 'style', 'head', 'rt', 'rp', 'svg', 'math', 'noscript', 'template', 'iframe', 'object']);
 
-/** Walk an XHTML body and collect text blocks. Ruby annotations (rt/rp) are dropped. */
+// A note reference's visible text: 1, [12], (3), *, †, ¹², ①, 注1, [注1] ...
+const NOTE_MARK = /^[[(（【]?\s*(注\s*)?(\d{1,4}|[*†‡§¶#]{1,3}|[\u00b9\u00b2\u00b3\u2070-\u2079]+|[\u2460-\u2473\u2776-\u277f])\s*[\])）】]?$/;
+// Inside a superscript, letters and roman numerals are markers too (a, b, iv).
+const SUP_MARK = /^[[(]?\s*([a-z]{1,2}|[ivxlc]{1,5})\s*[\])]?$/i;
+
+const attr = (el, name) => (el.getAttribute?.(name) || '').toLowerCase();
+const isSup = (el) => el && (el.localName || el.nodeName).toLowerCase() === 'sup';
+
+/** A link to a place inside the book (a note), not to a website. */
+function isInternalLink(el) {
+  const href = el.getAttribute('href') || el.getAttributeNS?.('http://www.w3.org/1999/xlink', 'href') || '';
+  return href !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(href);
+}
+
+/**
+ * Footnote / endnote reference markers are dropped (not shown, not read):
+ * links marked as note references, and in-book links (or superscripts holding
+ * only such a link) whose whole text is a short marker. A superscript that
+ * isn't a link (x², 1st) is kept. The notes themselves are kept.
+ */
+function isNoteRef(el, tag) {
+  const type = `${attr(el, 'epub:type')} ${attr(el, 'role')}`;
+  if (/\bnoteref\b|\bdoc-noteref\b/.test(type)) return true;
+  const text = (el.textContent || '').trim();
+  if (!text || text.length > 8) return false;
+  const inSup = isSup(el) || isSup(el.parentElement) || !!el.querySelector?.('sup');
+  const marker = NOTE_MARK.test(text) || (inSup && SUP_MARK.test(text));
+  if (!marker) return false;
+  if (tag === 'a') return isInternalLink(el);
+  if (tag === 'sup') {
+    const link = el.querySelector?.('a');
+    return !!link && isInternalLink(link) && (link.textContent || '').trim() === text;
+  }
+  return false;
+}
+
+/** Walk an XHTML body and collect text blocks. Ruby annotations (rt/rp) and note markers are dropped. */
 function extractBlocks(body) {
   const blocks = [];
   let buf = '';
@@ -77,6 +113,7 @@ function extractBlocks(body) {
       if (SKIP_TAGS.has(tag)) continue;
       if (tag === 'br') { flush(); continue; }
       if (tag === 'img' || tag === 'image') continue;
+      if ((tag === 'a' || tag === 'sup' || tag === 'span') && isNoteRef(n, tag)) continue;
       if (BLOCK_TAGS.has(tag)) {
         flush();
         const isHeading = /^h[1-6]$/.test(tag);

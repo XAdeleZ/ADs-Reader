@@ -3,8 +3,8 @@
 // (light background + the first character of the title).
 // Stored as raw bytes in IndexedDB (see db.js for why not Blobs).
 
-import * as db from './db.js?v=50';
-import { extractEpubCover } from './parsers.js?v=50';
+import * as db from './db.js?v=51';
+import { extractEpubCover } from './parsers.js?v=51';
 
 const THUMB_W = 96, THUMB_H = 136;  // 2x of the 48×68 shelf thumbnail
 const ART = 512;                     // media session artwork
@@ -67,8 +67,8 @@ function drawGenerated(ctx, w, h, title) {
 /**
  * Square artwork: the whole cover centered on a blurred, enlarged copy of
  * itself, like Apple Music / Books. The blur is made by shrinking the cover to
- * a few pixels and scaling it back up (canvas blur filters are not available
- * on older iPadOS).
+ * a few pixels and scaling it back up (canvas blur filters are not supported
+ * by every iPadOS / Safari version, so they are not used).
  */
 function drawArtwork(ctx, img) {
   let src = img, w = img.width, h = img.height;
