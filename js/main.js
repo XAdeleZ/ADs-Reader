@@ -1,15 +1,15 @@
 // App wiring: library, reader, settings, voice picker, backup.
 
-import * as db from './db.js?v=51';
-import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=51';
-import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=51';
-import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=51';
-import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=51';
-import { Player } from './player.js?v=51';
-import * as covers from './covers.js?v=51';
-import * as sync from './sync.js?v=51';
-import { ReaderView } from './reader.js?v=51';
-import { dlog, getLog, clearLog } from './debuglog.js?v=51';
+import * as db from './db.js?v=52';
+import { getSettings, updateSettings, onSettingsChange, getAzureKey, setAzureKey, hasCredentials, replaceSettings } from './settings.js?v=52';
+import { parseFile, resplit, PARSER_VERSION } from './parsers.js?v=52';
+import { fetchVoices, previewVoice, SAMPLE_TEXT, langGroup, localeLabel, localeRank } from './azure.js?v=52';
+import { normalizeLang, hash, langName, langEnglishName } from './text.js?v=52';
+import { Player } from './player.js?v=52';
+import * as covers from './covers.js?v=52';
+import * as sync from './sync.js?v=52';
+import { ReaderView } from './reader.js?v=52';
+import { dlog, getLog, clearLog } from './debuglog.js?v=52';
 
 const $ = (id) => document.getElementById(id);
 const PREFERRED_DEFAULTS = {
